@@ -167,8 +167,11 @@ npm run deploy:sepolia
 
 ---
 
-## Known Limitations & Compliance Notice
+## Risks, Known Limitations & Disclaimers
 
-* **Testnet Execution Parity:** Native B20 precompiles exist only on Base Mainnet; Base Sepolia uses `B20SpecToken.sol`, `PolicyRegistryMock.sol`, and EOA-signed EIP-3009 `MockUSDC.sol` matching Base Mainnet ABIs.
-* **Demo Price Oracle:** `SpillwayTreasury.setReferencePrice()` is `onlyOwner`-controlled for deterministic `-40%` crash simulations on Base Sepolia.
-* **Compliance:** Informational telemetry only; not investment, legal, or tax advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer zero shareholder voting rights. US-originated execution requests are blocked with HTTP `451`.
+* **Experimental & Unaudited Smart Contracts:** `SpillwayTreasury.sol`, `B20SpecToken.sol`, `PolicyRegistryMock.sol`, and `MockUSDC.sol` are experimental hackathon software and have **not** undergone a formal third-party security audit. Do not deploy with real mainnet funds without an independent security audit.
+* **Testnet Execution Parity:** Native B20 precompiles exist only on Base Mainnet; Base Sepolia execution uses `B20SpecToken.sol`, `PolicyRegistryMock.sol`, and EOA-signed EIP-3009 `MockUSDC.sol` (no ERC-1271/6492 smart-wallet signatures on `MockUSDC`).
+* **Oracle & Market-Hours Risk:** `SpillwayTreasury.setReferencePrice()` is `onlyOwner`-controlled for deterministic `-40%` crash simulations on Base Sepolia. On Base Mainnet, Chainlink Total-Return NAV feeds freeze off-hours, on weekends/holidays, and during corporate-action transitions (`OFF_HOURS_HOLD` / `STALE_HEARTBEAT`); settling or liquidating against a frozen feed carries overnight gap risk.
+* **Leverage, Deleveraging & Liquidity Risk:** Drawing working capital against B20 collateral introduces debt and forced deleveraging risk if collateral prices drop (`creditFrozen` triggers at `>= 30%` LTV). Unwinding B20 positions depends on counterparty (`liquidityDesk` or DEX) liquidity and unpaused B20 transfers.
+* **Key Management & Operational Risk:** Autonomous execution requires hot EOA keys (`AGENT_PRIVATE_KEY`, `FACILITATOR_PRIVATE_KEY`) in server environment variables; production deployments should use KMS/HSM signing, separate EOAs, and multisig ownership.
+* **Regulatory, Non-US & No-Endorsement Disclaimer:** Informational and educational software only; not financial, investment, legal, or tax advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer **zero shareholder voting rights** or direct equity rights in any underlying public company. US-originated execution requests are blocked (`HTTP 451`). Spillway is an independent open-source submission with no affiliation with or endorsement by Base, Coinbase, any tokenized-asset issuer, or any referenced public company.

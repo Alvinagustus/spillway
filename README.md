@@ -2,6 +2,9 @@
 
 **x402 revenue fills the operating reserve first. Only the overflow buys B20 tokenized stocks on Base.**
 
+- **Live Web App:** https://spillway-base.vercel.app
+- **A2A Agent Card:** https://spillway-base.vercel.app/.well-known/agent.json
+
 Spillway is an onchain treasury, working-capital rail, and paid B20 intelligence service built for **Base Builder Quest — Stocks Maxxing Season** (**Track: Agentic Stock Finance**).
 
 ---

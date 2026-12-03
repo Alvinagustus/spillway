@@ -212,7 +212,7 @@ export class SpillwayAgentController {
       args: [0],
     });
 
-    // Track 2.3: Defensive debt repayment & collateral deleverage when LTV >= maxLtvBps
+    // Defensive debt repayment & collateral deleverage when LTV >= maxLtvBps
     if (current.debtUsdcRaw > 0n && BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps)) {
       if (current.investableSurplusRaw > 0n) {
         const repayTarget =
@@ -259,7 +259,7 @@ export class SpillwayAgentController {
       }
     }
 
-    // Track 2.1: Only invest overflow above Operating Reserve floor when healthy
+    // Invest overflow above Operating Reserve floor when healthy
     if (
       !b20Paused &&
       !current.creditFrozen &&

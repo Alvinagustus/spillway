@@ -22,6 +22,12 @@ export const TREASURY_ABI = parseAbi([
   "function setReferencePrice(uint256 newPriceUsdc) external",
   "function referencePriceUsdc() view returns (uint256)",
   "function getHealth() view returns ((uint256 operatingReserve, uint256 operatingReserveFloor, uint256 investableSurplus, uint256 b20RawBalance, uint256 b20UiShares, uint256 collateralValueUsdc, uint256 debtUsdc, uint256 currentLtvBps, uint256 maxLtvBps, bool priceStale, bool creditFrozen))",
+  "error ReserveFloorProtected(uint256 requested, uint256 availableSurplus)",
+  "error CreditFrozen()",
+  "error B20TokenPaused()",
+  "error B20PolicyBlocked(address account)",
+  "error StalePriceAfterMultiplierChange(uint256 anchorMultiplier, uint256 currentMultiplier)",
+  "error CollateralLtvExceeded(uint256 projectedLtvBps, uint256 maxLtvBps)",
 ]);
 
 const B20_HELPER_ABI = parseAbi([

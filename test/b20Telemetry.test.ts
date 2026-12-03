@@ -12,6 +12,8 @@ describe("Live Base Mainnet B20 Telemetry (Batched Multicall + BigInt)", () => {
       assert.ok(BigInt(r.rawSupply) > 0n, `${r.ticker} must have non-zero supply`);
       assert.ok(BigInt(r.uiSupply) >= BigInt(r.rawSupply), `${r.ticker} uiSupply must be >= rawSupply`);
       assert.equal(r.isTransfersPaused, false, `${r.ticker} transfers should not be paused`);
+      assert.ok(Array.isArray(r.pausedFeatures), `${r.ticker} pausedFeatures must be array`);
+      assert.equal(r.pausedFeatures.length, 0, `${r.ticker} should have 0 paused features`);
       assert.match(r.multiplierFormatted, /^\d+\.\d{8}$/);
       assert.match(r.driftBps, /^\d+\.\d{2}$/);
     }

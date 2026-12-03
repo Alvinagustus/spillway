@@ -18,7 +18,7 @@ interface IB20Token is IERC20Like {
     function toUIAmount(uint256 rawAmount) external view returns (uint256);
     function fromUIAmount(uint256 uiAmount) external view returns (uint256);
     function isPaused(uint8 feature) external view returns (bool);
-    function pausedFeatures() external view returns (uint256);
+    function pausedFeatures() external view returns (uint8[] memory);
     function transferWithMemo(address to, uint256 rawAmount, bytes32 memo) external returns (bool);
     function transferFromWithMemo(
         address from,
@@ -270,10 +270,10 @@ contract SpillwayTreasury {
      */
     function repayDebt(uint256 usdcAmount, bytes32 memo) external onlyAgent nonReentrant {
         if (usdcAmount == 0 || debtUsdc == 0) revert ZeroAmount();
-        if (usdcAmount > investableSurplus) {
-            revert InsufficientSurplus(usdcAmount, investableSurplus);
-        }
         uint256 repaid = usdcAmount > debtUsdc ? debtUsdc : usdcAmount;
+        if (repaid > investableSurplus) {
+            revert InsufficientSurplus(repaid, investableSurplus);
+        }
         investableSurplus -= repaid;
         debtUsdc -= repaid;
         require(usdc.transfer(liquidityDesk, repaid), "Debt repayment failed");
@@ -354,6 +354,7 @@ contract SpillwayTreasury {
         bool frozen = b20.isPaused(TRANSFER_FEATURE) ||
             !policyRegistry.policyExists(policyId) ||
             !policyRegistry.isAuthorized(policyId, address(this)) ||
+            !policyRegistry.isAuthorized(policyId, liquidityDesk) ||
             stale ||
             ltv >= maxLtvBps;
 

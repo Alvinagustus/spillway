@@ -25,7 +25,7 @@ contract B20SpecToken {
 
     uint256 public totalSupply;
     uint256 private _multiplier = WAD;
-    uint256 public pausedFeatures;
+    uint256 private _pausedMask;
 
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -83,15 +83,30 @@ contract B20SpecToken {
     function setFeaturePaused(uint8 feature, bool isPaused_) external onlyOwner {
         uint256 mask = 1 << feature;
         if (isPaused_) {
-            pausedFeatures |= mask;
+            _pausedMask |= mask;
         } else {
-            pausedFeatures &= ~mask;
+            _pausedMask &= ~mask;
         }
         emit FeaturePauseUpdated(feature, isPaused_);
     }
 
     function isPaused(uint8 feature) public view returns (bool) {
-        return (pausedFeatures & (1 << feature)) != 0;
+        return (_pausedMask & (1 << feature)) != 0;
+    }
+
+    function pausedFeatures() external view returns (uint8[] memory) {
+        uint8 count = 0;
+        for (uint8 i = 0; i < 8; i++) {
+            if (isPaused(i)) count++;
+        }
+        uint8[] memory features = new uint8[](count);
+        uint8 idx = 0;
+        for (uint8 i = 0; i < 8; i++) {
+            if (isPaused(i)) {
+                features[idx++] = i;
+            }
+        }
+        return features;
     }
 
     function updateUIMultiplier(

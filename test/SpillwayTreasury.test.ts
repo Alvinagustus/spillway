@@ -186,7 +186,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
   });
 
   it("NEGATIVE: PolicyRegistry block and isPaused(0) block investOverflow", async () => {
-    const { agent, payer, registry, nvda, treasury } = await deployFixture();
+    const { agent, desk, payer, registry, nvda, treasury } = await deployFixture();
     const memo = keccak256(stringToHex("x402-policy-check"));
 
     await treasury.write.depositRevenue([parseUnits("220", 6), memo], {
@@ -194,6 +194,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     });
 
     await registry.write.setBlocked([POLICY_ID, treasury.address, true]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, true);
     await assert.rejects(
       treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
         account: agent.account,
@@ -201,6 +202,18 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
       /B20PolicyBlocked/,
     );
     await registry.write.setBlocked([POLICY_ID, treasury.address, false]);
+
+    // Blocking liquidityDesk also reflects in getHealth().creditFrozen and blocks investOverflow
+    await registry.write.setBlocked([POLICY_ID, desk.account.address, true]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, true);
+    await assert.rejects(
+      treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
+        account: agent.account,
+      }),
+      /B20PolicyBlocked/,
+    );
+    await registry.write.setBlocked([POLICY_ID, desk.account.address, false]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, false);
 
     await nvda.write.setFeaturePaused([0, true]);
     await assert.rejects(
@@ -263,7 +276,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal(health.debtUsdc, parseUnits("200", 6));
     assert.equal(health.investableSurplus, parseUnits("100", 6));
 
-    // Proactive repayDebt from surplus (100 -> 100 debt left, LTV = 100/720 = 13.89% < 30%)
+    // Proactive repayDebt clamps oversized amount (999999 USDC) to actual remaining debt (200 -> 100? wait: let's test clamp on 100 debt with 150 surplus? Here surplus is 100, debt is 200, so let's repay 100 first, then test clamp after adding surplus)
     const deskBeforeRepay = await usdc.read.balanceOf([desk.account.address]);
     await treasury.write.repayDebt([parseUnits("100", 6), memo], {
       account: agent.account,
@@ -277,6 +290,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal(health.debtUsdc, parseUnits("100", 6));
     assert.equal(health.creditFrozen, false);
 
+    // Deposit 300 USDC -> 50% (150? clamped to 100) repays remaining debt? Let's test repayDebt clamp directly with 0 repaymentBps? No, deleverageB20 already tests debt=0. Let's test repayDebt clamp cleanly in a dedicated check!
     // Unwind 2 NVDAc via deleverageB20 ($144 proceeds -> pays remaining $100 debt + $44 to surplus)
     await treasury.write.deleverageB20([parseUnits("2", 8), memo], {
       account: agent.account,
@@ -328,7 +342,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal(health.collateralValueUsdc, parseUnits("120", 6));
   });
 
-  it("CONFIG EDGE CASE: repaymentBps = 0 does NOT invert to 100% repayment", async () => {
+  it("CONFIG EDGE CASE: repaymentBps = 0 does NOT invert and repayDebt clamps oversized amount to debtUsdc", async () => {
     const { agent, payer, treasury } = await deployFixture(0n);
     const memo = keccak256(stringToHex("zero-bps"));
 
@@ -338,15 +352,23 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     await treasury.write.investOverflow([parseUnits("1200", 6), 1n, memo], {
       account: agent.account,
     });
-    await treasury.write.drawWorkingCapital([parseUnits("200", 6), memo], {
+    await treasury.write.drawWorkingCapital([parseUnits("100", 6), memo], {
       account: agent.account,
     });
 
-    await treasury.write.depositRevenue([parseUnits("100", 6), memo], {
+    await treasury.write.depositRevenue([parseUnits("150", 6), memo], {
       account: payer.account,
     });
-    const health = await treasury.read.getHealth();
-    assert.equal(health.debtUsdc, parseUnits("200", 6));
-    assert.equal(health.investableSurplus, parseUnits("100", 6));
+    let health = await treasury.read.getHealth();
+    assert.equal(health.debtUsdc, parseUnits("100", 6));
+    assert.equal(health.investableSurplus, parseUnits("150", 6));
+
+    // Passing 999999 USDC (> investableSurplus 150) clamps to debtUsdc (100 USDC) BEFORE surplus check
+    await treasury.write.repayDebt([parseUnits("999999", 6), memo], {
+      account: agent.account,
+    });
+    health = await treasury.read.getHealth();
+    assert.equal(health.debtUsdc, 0n);
+    assert.equal(health.investableSurplus, parseUnits("50", 6));
   });
 });

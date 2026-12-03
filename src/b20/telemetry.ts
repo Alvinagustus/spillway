@@ -13,7 +13,7 @@ const B20_READ_ABI = parseAbi([
   "function totalSupply() view returns (uint256)",
   "function totalSupplyUI() view returns (uint256)",
   "function uiMultiplier() view returns (uint256)",
-  "function pausedFeatures() view returns (uint256)",
+  "function pausedFeatures() view returns (uint8[])",
   "function isPaused(uint8 feature) view returns (bool)",
 ]);
 
@@ -34,7 +34,7 @@ export interface B20TelemetryRecord {
   multiplierFormatted: string;
   corporateActionDetected: boolean;
   driftBps: string;
-  pausedFeatures: string;
+  pausedFeatures: number[];
   isTransfersPaused: boolean;
   fetchedAt: string;
 }
@@ -82,7 +82,7 @@ function decodeAssetSlice(
   const rawSupply = slice[2] as bigint;
   const uiSupply = slice[3] as bigint;
   const multiplierWad = slice[4] as bigint;
-  const pausedFeatures = slice[5] as bigint;
+  const pausedFeatures = (slice[5] as readonly number[]).map(Number);
   const isTransfersPaused = slice[6] as boolean;
 
   return {
@@ -99,7 +99,7 @@ function decodeAssetSlice(
     multiplierFormatted: formatFixedDecimal(multiplierWad, 18, 8),
     corporateActionDetected: multiplierWad !== WAD,
     driftBps: formatDriftBps(multiplierWad),
-    pausedFeatures: pausedFeatures.toString(),
+    pausedFeatures,
     isTransfersPaused,
     fetchedAt,
   };

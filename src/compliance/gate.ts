@@ -3,12 +3,10 @@ export const NON_US_DISCLOSURE =
 
 export function enforceNonUsExecution(request: Request): Response | null {
   const country = (
-    request.headers.get("x-vercel-ip-country") ??
-    request.headers.get("x-spillway-country") ??
+    request.headers.get("x-vercel-ip-country")?.trim() ||
+    request.headers.get("x-spillway-country")?.trim() ||
     ""
-  )
-    .trim()
-    .toUpperCase();
+  ).toUpperCase();
 
   if (country === "US") {
     return Response.json(

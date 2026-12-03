@@ -9,7 +9,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
-import { resolveAgentBuilderCode } from "../agent/builderCode.js";
+import { resolveAgentBuilderCode, type AgentAttribution } from "../agent/builderCode.js";
 import { SpillwayAgentController } from "../agent/controller.js";
 import { BASE_SEPOLIA_RPC } from "../b20/registry.js";
 import type { IntelServiceContext } from "../x402/intelService.js";
@@ -30,6 +30,8 @@ export interface SpillwayRuntime {
   intelContext: IntelServiceContext;
 }
 
+const builderCodeCache = new Map<string, AgentAttribution>();
+
 function readAddress(name: string): Address | undefined {
   const val = process.env[name]?.trim();
   return val && val.startsWith("0x") ? (val as Address) : undefined;
@@ -48,7 +50,7 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
   const b20Address = readAddress("B20_ADDRESS");
   const agentKey = readPrivateKey("AGENT_PRIVATE_KEY");
   const facilitatorKey = readPrivateKey("FACILITATOR_PRIVATE_KEY") ?? agentKey;
-  const ownerKey = readPrivateKey("DEPLOYER_PRIVATE_KEY") ?? agentKey;
+  const ownerKey = readPrivateKey("DEPLOYER_PRIVATE_KEY");
   const payerKey = readPrivateKey("DEMO_PAYER_PRIVATE_KEY");
 
   const missing: string[] = [];
@@ -87,7 +89,12 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
       })
     : null;
 
-  const { builderCode, dataSuffix } = await resolveAgentBuilderCode(agentAccount.address);
+  const addrKey = agentAccount.address.toLowerCase();
+  let attribution = builderCodeCache.get(addrKey);
+  if (!attribution) {
+    attribution = await resolveAgentBuilderCode(agentAccount.address);
+    builderCodeCache.set(addrKey, attribution);
+  }
 
   const agent = new SpillwayAgentController({
     publicClient,
@@ -95,8 +102,8 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
     treasuryAddress: treasuryAddress!,
     usdcAddress: usdcAddress!,
     b20Address: b20Address!,
-    builderCode,
-    dataSuffix,
+    builderCode: attribution.builderCode,
+    dataSuffix: attribution.dataSuffix,
   });
 
   const intelPriceUsdcAtomic = process.env.INTEL_PRICE_USDC?.trim() || "5000000"; // 5.00 USDC

@@ -2,7 +2,6 @@ import { Attribution } from "ox/erc8021";
 import type { Address, Hex } from "viem";
 
 const BASE_BUILDER_CODE_API = "https://api.base.dev/v1/agents/builder-codes";
-const ERC8021_MAGIC_TRAILER = "80218021802180218021802180218021";
 const FALLBACK_BUILDER_CODE = "bc_spillway";
 
 export interface AgentAttribution {
@@ -14,8 +13,13 @@ export function buildErc8021Suffix(builderCode: string): Hex {
   return Attribution.toDataSuffix({ codes: [builderCode] });
 }
 
+export function extractErc8021Codes(calldata: Hex): readonly string[] {
+  const parsed = Attribution.fromData(calldata);
+  return parsed?.codes ?? [];
+}
+
 export function hasErc8021Suffix(calldata: Hex): boolean {
-  return calldata.toLowerCase().endsWith(ERC8021_MAGIC_TRAILER);
+  return extractErc8021Codes(calldata).length > 0;
 }
 
 /**

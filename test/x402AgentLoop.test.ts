@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import hre from "hardhat";
 import { keccak256, parseUnits, stringToHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { buildErc8021Suffix, hasErc8021Suffix } from "../src/agent/builderCode.js";
+import { buildErc8021Suffix, extractErc8021Codes } from "../src/agent/builderCode.js";
 import { SpillwayAgentController } from "../src/agent/controller.js";
 import type { B20TelemetryRecord } from "../src/b20/telemetry.js";
 import { enforceNonUsExecution } from "../src/compliance/gate.js";
@@ -132,7 +132,67 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
       ctx,
     );
     assert.equal(tamperedRes.status, 402);
+
+    // Valid JSON with invalid x402 schema or v1 mismatch MUST return 402 (never 503)
+    const malformedSchemaRes = await handlePaidIntelRequest(
+      new Request("https://spillway.local/api/intel/NVDAc", {
+        headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify({ x402Version: 1 })).toString("base64") },
+      }),
+      "NVDAc",
+      ctx,
+    );
+    assert.equal(malformedSchemaRes.status, 402);
     assert.equal(await usdc.read.balanceOf([treasury.address]), 0n);
+  });
+
+  it("NEGATIVE: pre-settlement telemetry outage returns 502 without charging USDC, and replay returns 402", async () => {
+    const { publicClient, payerAccount, usdc, treasury, ctx } = await deployX402Fixture(
+      parseUnits("25", 6).toString(),
+    );
+
+    // Capture a real signed PAYMENT-SIGNATURE header
+    let capturedPaymentHeader = "";
+    const failingCtx: IntelServiceContext = {
+      ...ctx,
+      fetchTelemetry: async () => {
+        throw new Error("Simulated Base Mainnet RPC outage");
+      },
+    };
+
+    const outageRes = await payAndFetchIntel({
+      url: "https://spillway.local/api/intel/NVDAc",
+      payerAccount,
+      publicClient,
+      fetchFn: (req) => {
+        const sig = req.headers.get("PAYMENT-SIGNATURE");
+        if (sig) capturedPaymentHeader = sig;
+        return handlePaidIntelRequest(req, "NVDAc", failingCtx);
+      },
+    });
+    assert.equal(outageRes.status, 502);
+    assert.equal(await usdc.read.balanceOf([treasury.address]), 0n);
+
+    // Now replay that exact valid signature against healthy ctx -> succeeds once (200)
+    const firstValid = await handlePaidIntelRequest(
+      new Request("https://spillway.local/api/intel/NVDAc", {
+        headers: { "PAYMENT-SIGNATURE": capturedPaymentHeader },
+      }),
+      "NVDAc",
+      ctx,
+    );
+    assert.equal(firstValid.status, 200);
+    assert.equal(await usdc.read.balanceOf([treasury.address]), parseUnits("25", 6));
+
+    // Replaying the same signature a second time MUST fail with 402 and 0 extra USDC
+    const replayRes = await handlePaidIntelRequest(
+      new Request("https://spillway.local/api/intel/NVDAc", {
+        headers: { "PAYMENT-SIGNATURE": capturedPaymentHeader },
+      }),
+      "NVDAc",
+      ctx,
+    );
+    assert.equal(replayRes.status, 402);
+    assert.equal(await usdc.read.balanceOf([treasury.address]), parseUnits("25", 6));
   });
 
   it("NEGATIVE COMPLIANCE: enforceNonUsExecution blocks US requests with HTTP 451", async () => {
@@ -168,11 +228,11 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.equal(first.body.agentCycle.afterHealth.operatingReserve, "60");
     assert.equal(first.body.agentCycle.afterHealth.b20UiShares, "0");
 
-    // Verify ERC-8021 Builder Code suffix onchain
+    // Verify exact ERC-8021 Builder Code decoded from onchain calldata
     const syncAction = first.body.agentCycle.actions[0];
     assert.equal(syncAction.action, "sync_revenue");
     const tx = await publicClient.getTransaction({ hash: syncAction.txHash });
-    assert.equal(hasErc8021Suffix(tx.input), true);
+    assert.deepEqual(extractErc8021Codes(tx.input), ["bc_spillway_test"]);
 
     // Negative Proof: agent attempting to invest operating reserve reverts ReserveFloorProtected
     const negProof = await agent.simulateIllegalReserveSpend(parseUnits("10", 6));

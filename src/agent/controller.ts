@@ -24,13 +24,18 @@ export const TREASURY_ABI = parseAbi([
   "function getHealth() view returns ((uint256 operatingReserve, uint256 operatingReserveFloor, uint256 investableSurplus, uint256 b20RawBalance, uint256 b20UiShares, uint256 collateralValueUsdc, uint256 debtUsdc, uint256 currentLtvBps, uint256 maxLtvBps, bool priceStale, bool creditFrozen))",
 ]);
 
+const B20_HELPER_ABI = parseAbi([
+  "function isPaused(uint8 feature) view returns (bool)",
+  "function fromUIAmount(uint256 uiAmount) view returns (uint256)",
+  "function toUIAmount(uint256 rawAmount) view returns (uint256)",
+]);
+
 const ERC20_BAL_ABI = parseAbi(["function balanceOf(address account) view returns (uint256)"]);
 
 const BPS = 10_000n;
 const SHARE_UNIT = 100_000_000n;
-const TARGET_RECOVERY_LTV_BPS = 2_000n;
 
-export interface TreasuryHealthView {
+export interface TreasuryHealthSerialized {
   operatingReserve: string;
   operatingReserveFloor: string;
   investableSurplus: string;
@@ -43,6 +48,9 @@ export interface TreasuryHealthView {
   referencePriceUsdc: string;
   priceStale: boolean;
   creditFrozen: boolean;
+}
+
+export interface TreasuryHealthView extends TreasuryHealthSerialized {
   operatingReserveRaw: bigint;
   operatingReserveFloorRaw: bigint;
   investableSurplusRaw: bigint;
@@ -50,6 +58,24 @@ export interface TreasuryHealthView {
   b20UiSharesRaw: bigint;
   collateralValueUsdcRaw: bigint;
   debtUsdcRaw: bigint;
+  referencePriceUsdcRaw: bigint;
+}
+
+export function serializeHealth(h: TreasuryHealthView): TreasuryHealthSerialized {
+  return {
+    operatingReserve: h.operatingReserve,
+    operatingReserveFloor: h.operatingReserveFloor,
+    investableSurplus: h.investableSurplus,
+    b20RawBalance: h.b20RawBalance,
+    b20UiShares: h.b20UiShares,
+    collateralValueUsdc: h.collateralValueUsdc,
+    debtUsdc: h.debtUsdc,
+    currentLtvBps: h.currentLtvBps,
+    maxLtvBps: h.maxLtvBps,
+    referencePriceUsdc: h.referencePriceUsdc,
+    priceStale: h.priceStale,
+    creditFrozen: h.creditFrozen,
+  };
 }
 
 export interface AgentActionRecord {
@@ -144,6 +170,7 @@ export class SpillwayAgentController {
       b20UiSharesRaw: raw.b20UiShares,
       collateralValueUsdcRaw: raw.collateralValueUsdc,
       debtUsdcRaw: raw.debtUsdc,
+      referencePriceUsdcRaw: refPrice,
     };
   }
 
@@ -172,6 +199,12 @@ export class SpillwayAgentController {
     }
 
     let current = await this.readHealth();
+    const b20Paused = await this.publicClient.readContract({
+      address: this.b20Address,
+      abi: B20_HELPER_ABI,
+      functionName: "isPaused",
+      args: [0],
+    });
 
     // Track 2.3: Defensive debt repayment & collateral deleverage when LTV >= maxLtvBps
     if (current.debtUsdcRaw > 0n && BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps)) {
@@ -191,6 +224,7 @@ export class SpillwayAgentController {
       }
 
       if (
+        !b20Paused &&
         current.debtUsdcRaw > 0n &&
         BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps) &&
         !current.priceStale &&
@@ -198,33 +232,50 @@ export class SpillwayAgentController {
       ) {
         const rawToUnwind = this.computeDeleverageRaw(current);
         if (rawToUnwind > 0n) {
-          const txHash = await this.sendAttributed("deleverageB20", [rawToUnwind, memo]);
-          actions.push({
-            action: "deleverage_collateral",
-            txHash,
-            amount: `${formatUnits(rawToUnwind, 8)} B20`,
-            memo,
+          const uiUnwind = await this.publicClient.readContract({
+            address: this.b20Address,
+            abi: B20_HELPER_ABI,
+            functionName: "toUIAmount",
+            args: [rawToUnwind],
           });
-          current = await this.readHealth();
+          const projectedProceeds = (uiUnwind * current.referencePriceUsdcRaw) / SHARE_UNIT;
+          if (projectedProceeds > 0n) {
+            const txHash = await this.sendAttributed("deleverageB20", [rawToUnwind, memo]);
+            actions.push({
+              action: "deleverage_collateral",
+              txHash,
+              amount: `${formatUnits(rawToUnwind, 8)} B20`,
+              memo,
+            });
+            current = await this.readHealth();
+          }
         }
       }
     }
 
     // Track 2.1: Only invest overflow above Operating Reserve floor when healthy
     if (
+      !b20Paused &&
       !current.creditFrozen &&
       current.operatingReserveRaw >= current.operatingReserveFloorRaw &&
       current.investableSurplusRaw >= this.minOverflowInvestUsdc
     ) {
-      const refPrice = await this.publicClient.readContract({
-        address: this.treasuryAddress,
-        abi: TREASURY_ABI,
-        functionName: "referencePriceUsdc",
-      });
-      const expectedUi = (current.investableSurplusRaw * SHARE_UNIT) / refPrice;
-      if (expectedUi > 0n) {
+      const expectedUi =
+        (current.investableSurplusRaw * SHARE_UNIT) / current.referencePriceUsdcRaw;
+      const expectedRaw =
+        expectedUi > 0n
+          ? await this.publicClient.readContract({
+              address: this.b20Address,
+              abi: B20_HELPER_ABI,
+              functionName: "fromUIAmount",
+              args: [expectedUi],
+            })
+          : 0n;
+
+      if (expectedRaw > 0n) {
+        const minRawAmount = (expectedRaw * 99n) / 100n || 1n;
         const spent = current.investableSurplusRaw;
-        const txHash = await this.sendAttributed("investOverflow", [spent, 1n, memo]);
+        const txHash = await this.sendAttributed("investOverflow", [spent, minRawAmount, memo]);
         actions.push({
           action: "invest_overflow_b20",
           txHash,
@@ -304,12 +355,11 @@ export class SpillwayAgentController {
   }
 
   private computeDeleverageRaw(health: TreasuryHealthView): bigint {
-    // Solve for proceeds P such that (debt - P) / (colVal - P) <= targetLtv
-    // P >= (debt * BPS - targetLtv * colVal) / (BPS - targetLtv)
-    const numerator =
-      health.debtUsdcRaw * BPS - TARGET_RECOVERY_LTV_BPS * health.collateralValueUsdcRaw;
+    if (health.collateralValueUsdcRaw === 0n) return 0n;
+    const targetLtv = (BigInt(health.maxLtvBps) * 2n) / 3n;
+    const numerator = health.debtUsdcRaw * BPS - targetLtv * health.collateralValueUsdcRaw;
     if (numerator <= 0n) return 0n;
-    const denom = BPS - TARGET_RECOVERY_LTV_BPS;
+    const denom = BPS - targetLtv;
     const targetProceeds = (numerator + denom - 1n) / denom;
     if (targetProceeds >= health.collateralValueUsdcRaw) {
       return health.b20RawBalanceRaw;
@@ -345,7 +395,10 @@ export class SpillwayAgentController {
       to: this.treasuryAddress,
       data,
     });
-    await this.publicClient.waitForTransactionReceipt({ hash: txHash });
+    const receipt = await this.publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== "success") {
+      throw new Error(`Transaction reverted onchain: ${functionName} (${txHash})`);
+    }
     return txHash;
   }
 }

@@ -1,5 +1,6 @@
 import { metric } from "@vercel/functions";
 import { parseAbiItem } from "viem";
+import { serializeHealth } from "../src/agent/controller.js";
 import { NON_US_DISCLOSURE } from "../src/compliance/gate.js";
 import { loadSpillwayRuntime } from "../src/server/runtime.js";
 
@@ -17,23 +18,41 @@ export async function GET() {
   try {
     const runtime = await loadSpillwayRuntime();
     const health = await runtime.agent.readHealth();
-    const latestBlock = await runtime.publicClient.getBlockNumber();
-    const fromBlock = latestBlock > 5_000n ? latestBlock - 5_000n : 0n;
 
-    const [revenueLogs, investLogs] = await Promise.all([
-      runtime.publicClient.getLogs({
-        address: runtime.treasuryAddress,
-        event: REVENUE_ROUTED_EVENT,
-        fromBlock,
-        toBlock: latestBlock,
-      }),
-      runtime.publicClient.getLogs({
-        address: runtime.treasuryAddress,
-        event: OVERFLOW_INVESTED_EVENT,
-        fromBlock,
-        toBlock: latestBlock,
-      }),
-    ]);
+    let revenueRoutedCount = 0;
+    let overflowInvestedCount = 0;
+    let latestTxHashes: (`0x${string}` | null)[] = [];
+
+    try {
+      const latestBlock = await runtime.publicClient.getBlockNumber();
+      const fromBlock = latestBlock > 2_000n ? latestBlock - 2_000n : 0n;
+      const [revenueLogs, investLogs] = await Promise.all([
+        runtime.publicClient.getLogs({
+          address: runtime.treasuryAddress,
+          event: REVENUE_ROUTED_EVENT,
+          fromBlock,
+          toBlock: latestBlock,
+        }),
+        runtime.publicClient.getLogs({
+          address: runtime.treasuryAddress,
+          event: OVERFLOW_INVESTED_EVENT,
+          fromBlock,
+          toBlock: latestBlock,
+        }),
+      ]);
+      revenueRoutedCount = revenueLogs.length;
+      overflowInvestedCount = investLogs.length;
+      latestTxHashes = [...revenueLogs, ...investLogs]
+        .sort((a, b) => {
+          const bnDiff = Number((a.blockNumber ?? 0n) - (b.blockNumber ?? 0n));
+          return bnDiff !== 0 ? bnDiff : Number((a.logIndex ?? 0) - (b.logIndex ?? 0));
+        })
+        .slice(-10)
+        .reverse()
+        .map((l) => l.transactionHash);
+    } catch (logErr) {
+      console.error("Treasury getLogs window failed (non-fatal):", logErr);
+    }
 
     return Response.json(
       {
@@ -42,27 +61,11 @@ export async function GET() {
         usdcAddress: runtime.usdcAddress,
         b20Address: runtime.b20Address,
         builderCode: runtime.agent.builderCode,
-        health: {
-          operatingReserve: health.operatingReserve,
-          operatingReserveFloor: health.operatingReserveFloor,
-          investableSurplus: health.investableSurplus,
-          b20RawBalance: health.b20RawBalance,
-          b20UiShares: health.b20UiShares,
-          collateralValueUsdc: health.collateralValueUsdc,
-          debtUsdc: health.debtUsdc,
-          currentLtvBps: health.currentLtvBps,
-          maxLtvBps: health.maxLtvBps,
-          referencePriceUsdc: health.referencePriceUsdc,
-          priceStale: health.priceStale,
-          creditFrozen: health.creditFrozen,
-        },
+        health: serializeHealth(health),
         recentEvents: {
-          revenueRoutedCount: revenueLogs.length,
-          overflowInvestedCount: investLogs.length,
-          latestTxHashes: [...revenueLogs, ...investLogs]
-            .slice(-10)
-            .reverse()
-            .map((l) => l.transactionHash),
+          revenueRoutedCount,
+          overflowInvestedCount,
+          latestTxHashes,
         },
         complianceNotice: NON_US_DISCLOSURE,
       },

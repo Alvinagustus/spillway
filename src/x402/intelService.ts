@@ -11,7 +11,11 @@ import { toClientEvmSigner, toFacilitatorEvmSigner } from "@x402/evm";
 import { registerExactEvmScheme as registerClientExactEvm } from "@x402/evm/exact/client";
 import { registerExactEvmScheme as registerFacilitatorExactEvm } from "@x402/evm/exact/facilitator";
 import type { Address, Hex, PublicClient, WalletClient } from "viem";
-import type { AgentCycleReport, SpillwayAgentController } from "../agent/controller.js";
+import {
+  serializeHealth,
+  type AgentCycleReport,
+  type SpillwayAgentController,
+} from "../agent/controller.js";
 import { findB20Asset } from "../b20/registry.js";
 import { fetchTickerTelemetry, type B20TelemetryRecord } from "../b20/telemetry.js";
 import { NON_US_DISCLOSURE } from "../compliance/gate.js";
@@ -35,7 +39,9 @@ export interface IntelRiskSummary {
   recommendedTreasuryMode: "NORMAL_OVERFLOW" | "CAUTION_NAV_STALE" | "HALT_PAUSED";
 }
 
-function createEvmFacilitator(
+const facilitatorCache = new WeakMap<PublicClient, Map<string, x402Facilitator>>();
+
+function getOrCreateFacilitator(
   chainId: number,
   publicClient: PublicClient,
   facilitatorWallet: WalletClient,
@@ -44,6 +50,15 @@ function createEvmFacilitator(
   if (!account) {
     throw new Error("Facilitator wallet account is required");
   }
+
+  let byKey = facilitatorCache.get(publicClient);
+  if (!byKey) {
+    byKey = new Map();
+    facilitatorCache.set(publicClient, byKey);
+  }
+  const cacheKey = `${chainId}:${account.address.toLowerCase()}`;
+  const cached = byKey.get(cacheKey);
+  if (cached) return cached;
 
   const signer = toFacilitatorEvmSigner({
     address: account.address,
@@ -94,6 +109,7 @@ function createEvmFacilitator(
     signer,
     networks: network,
   });
+  byKey.set(cacheKey, facilitator);
   return facilitator;
 }
 
@@ -198,33 +214,72 @@ export async function handlePaidIntelRequest(
   }
 
   const requirement = buildPaymentRequired(request.url, asset.ticker, ctx).accepts[0];
-  const facilitator = createEvmFacilitator(
+  const facilitator = getOrCreateFacilitator(
     ctx.chainId,
     ctx.publicClient,
     ctx.facilitatorWallet,
   );
 
-  const verifyResult = await facilitator.verify(payload, requirement);
+  let verifyResult;
+  try {
+    verifyResult = await facilitator.verify(payload, requirement);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "Malformed x402 payment payload";
+    const pr = buildPaymentRequired(request.url, asset.ticker, ctx, reason);
+    return paymentRequiredResponse(pr, reason);
+  }
+
   if (!verifyResult.isValid) {
     const reason = verifyResult.invalidReason ?? "Payment verification failed";
     const pr = buildPaymentRequired(request.url, asset.ticker, ctx, reason);
     return paymentRequiredResponse(pr, reason);
   }
 
-  const settleResult = await facilitator.settle(payload, requirement);
+  // Fetch live Base Mainnet telemetry BEFORE settling payment so RPC failure never charges the user
+  let telemetry: B20TelemetryRecord;
+  try {
+    telemetry = await (ctx.fetchTelemetry ?? fetchTickerTelemetry)(asset.ticker);
+  } catch (err) {
+    console.error("Pre-settlement telemetry fetch failed:", err);
+    return Response.json(
+      {
+        error: "Upstream Base Mainnet telemetry unavailable; payment not settled",
+        detail: err instanceof Error ? err.message : String(err),
+        complianceNotice: NON_US_DISCLOSURE,
+      },
+      { status: 502 },
+    );
+  }
+
+  let settleResult;
+  try {
+    settleResult = await facilitator.settle(payload, requirement);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "Onchain settlement threw an error";
+    const pr = buildPaymentRequired(request.url, asset.ticker, ctx, reason);
+    return paymentRequiredResponse(pr, reason);
+  }
+
   if (!settleResult.success) {
     const reason = settleResult.errorReason ?? "Onchain settlement failed";
     const pr = buildPaymentRequired(request.url, asset.ticker, ctx, reason);
     return paymentRequiredResponse(pr, reason);
   }
 
-  const agentCycle: AgentCycleReport = await ctx.agent.settleAndRebalance(
-    `x402:${asset.ticker}:${Date.now()}`,
-  );
-  const telemetry = await (ctx.fetchTelemetry ?? fetchTickerTelemetry)(asset.ticker);
-  const riskSummary = summarizeRisk(telemetry);
+  let agentCycle: AgentCycleReport | null = null;
+  let agentCycleError: string | null = null;
+  try {
+    agentCycle = await ctx.agent.settleAndRebalance(
+      `x402:${asset.ticker}:${Date.now()}`,
+    );
+  } catch (err) {
+    agentCycleError = err instanceof Error ? err.message : String(err);
+    console.error("Post-settlement agent rebalance failed:", err);
+  }
 
+  const riskSummary = summarizeRisk(telemetry);
   const paymentResponseHeader = encodePaymentResponseHeader(settleResult);
+
   return Response.json(
     {
       ticker: asset.ticker,
@@ -236,12 +291,15 @@ export async function handlePaidIntelRequest(
         network: settleResult.network,
         payer: settleResult.payer ?? verifyResult.payer ?? null,
       },
-      agentCycle: {
-        builderCode: agentCycle.builderCode,
-        actions: agentCycle.actions,
-        beforeHealth: serializeHealth(agentCycle.beforeHealth),
-        afterHealth: serializeHealth(agentCycle.afterHealth),
-      },
+      agentCycle: agentCycle
+        ? {
+            builderCode: agentCycle.builderCode,
+            actions: agentCycle.actions,
+            beforeHealth: serializeHealth(agentCycle.beforeHealth),
+            afterHealth: serializeHealth(agentCycle.afterHealth),
+          }
+        : null,
+      ...(agentCycleError ? { agentCycleError } : {}),
       complianceNotice: NON_US_DISCLOSURE,
     },
     {
@@ -252,23 +310,6 @@ export async function handlePaidIntelRequest(
       },
     },
   );
-}
-
-function serializeHealth(h: AgentCycleReport["afterHealth"]) {
-  return {
-    operatingReserve: h.operatingReserve,
-    operatingReserveFloor: h.operatingReserveFloor,
-    investableSurplus: h.investableSurplus,
-    b20RawBalance: h.b20RawBalance,
-    b20UiShares: h.b20UiShares,
-    collateralValueUsdc: h.collateralValueUsdc,
-    debtUsdc: h.debtUsdc,
-    currentLtvBps: h.currentLtvBps,
-    maxLtvBps: h.maxLtvBps,
-    referencePriceUsdc: h.referencePriceUsdc,
-    priceStale: h.priceStale,
-    creditFrozen: h.creditFrozen,
-  };
 }
 
 /**

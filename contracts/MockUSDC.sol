@@ -11,6 +11,7 @@ contract MockUSDC {
     string public constant symbol = "USDC";
     string public constant version = "2";
     uint8 public constant decimals = 6;
+    address public immutable owner;
 
     bytes32 private constant EIP712_DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
@@ -18,6 +19,8 @@ contract MockUSDC {
         keccak256(
             "TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
         );
+    uint256 private constant SECP256K1_HALF_N =
+        0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
 
     uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;
@@ -27,6 +30,12 @@ contract MockUSDC {
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+
+    error OnlyOwner();
+
+    constructor() {
+        owner = msg.sender;
+    }
 
     function DOMAIN_SEPARATOR() public view returns (bytes32) {
         return
@@ -46,6 +55,7 @@ contract MockUSDC {
     }
 
     function mint(address to, uint256 amount) external {
+        if (msg.sender != owner) revert OnlyOwner();
         require(to != address(0), "USDC: zero recipient");
         totalSupply += amount;
         balanceOf[to] += amount;
@@ -121,6 +131,8 @@ contract MockUSDC {
         require(block.timestamp > validAfter, "USDC: authorization not yet valid");
         require(block.timestamp < validBefore, "USDC: authorization expired");
         require(!_authorizationStates[from][nonce], "USDC: authorization already used");
+        require(v == 27 || v == 28, "USDC: invalid signature v");
+        require(uint256(s) <= SECP256K1_HALF_N, "USDC: invalid signature s");
 
         bytes32 structHash = keccak256(
             abi.encode(

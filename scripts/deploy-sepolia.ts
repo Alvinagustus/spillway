@@ -9,10 +9,22 @@ async function main() {
   const [deployer] = await viem.getWalletClients();
   const publicClient = await viem.getPublicClient();
 
+  const deployerEth = await publicClient.getBalance({ address: deployer.account.address });
+  if (deployerEth === 0n) {
+    throw new Error(`Deployer ${deployer.account.address} has 0 Base Sepolia ETH`);
+  }
+
   const agentKey = process.env.AGENT_PRIVATE_KEY?.trim();
   const agentAddress: Address = agentKey
     ? privateKeyToAccount(agentKey as `0x${string}`).address
     : deployer.account.address;
+
+  if (agentAddress.toLowerCase() !== deployer.account.address.toLowerCase()) {
+    const agentEth = await publicClient.getBalance({ address: agentAddress });
+    if (agentEth === 0n) {
+      console.warn(`WARNING: Agent EOA ${agentAddress} has 0 Base Sepolia ETH for gas.`);
+    }
+  }
 
   const payerKey = process.env.DEMO_PAYER_PRIVATE_KEY?.trim();
   const demoPayerAddress: Address = payerKey
@@ -55,15 +67,22 @@ async function main() {
     initialPriceUsdc6,
   ]);
 
-  // Seed liquidity desk (deployer) and demo payer with testnet USDC & B20
-  const seedTxs = await Promise.all([
-    usdc.write.mint([deployer.account.address, parseUnits("100000", 6)]),
-    usdc.write.mint([demoPayerAddress, parseUnits("10000", 6)]),
-    b20.write.mint([deployer.account.address, parseUnits("1000", 8)]),
-    usdc.write.approve([treasury.address, parseUnits("100000", 6)]),
-    b20.write.approve([treasury.address, parseUnits("1000", 8)]),
-  ]);
-  await Promise.all(seedTxs.map((hash) => publicClient.waitForTransactionReceipt({ hash })));
+  // Sequential seeding & approvals to prevent EOA nonce collisions on Base Sepolia RPC
+  const seedCalls: Array<() => Promise<`0x${string}`>> = [
+    () => usdc.write.mint([deployer.account.address, parseUnits("100000", 6)]),
+    () => usdc.write.mint([demoPayerAddress, parseUnits("10000", 6)]),
+    () => b20.write.mint([deployer.account.address, parseUnits("1000", 8)]),
+    () => usdc.write.approve([treasury.address, parseUnits("100000", 6)]),
+    () => b20.write.approve([treasury.address, parseUnits("1000", 8)]),
+  ];
+
+  for (const send of seedCalls) {
+    const hash = await send();
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") {
+      throw new Error(`Seed transaction reverted: ${hash}`);
+    }
+  }
 
   const { builderCode } = await resolveAgentBuilderCode(agentAddress);
 
@@ -73,6 +92,7 @@ async function main() {
   console.log(`USDC_ADDRESS=${usdc.address}`);
   console.log(`B20_ADDRESS=${b20.address}`);
   console.log(`POLICY_REGISTRY_ADDRESS=${registry.address}`);
+  console.log(`BASE_REFERENCE_PRICE_USDC=${initialPriceUsdc6.toString()}`);
   console.log(`BASE_BUILDER_CODE=${builderCode}`);
   console.log(`INTEL_PRICE_USDC=5000000`);
 }

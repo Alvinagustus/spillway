@@ -3,6 +3,19 @@ import { enforceNonUsExecution } from "../../src/compliance/gate.js";
 import { loadSpillwayRuntime } from "../../src/server/runtime.js";
 import { handlePaidIntelRequest } from "../../src/x402/intelService.js";
 
+export function extractTickerFromRequest(request: Request): string {
+  const url = new URL(request.url);
+  const queryTicker = url.searchParams.get("ticker")?.trim();
+  if (queryTicker) return queryTicker;
+
+  const segments = url.pathname.split("/").filter(Boolean);
+  const last = segments[segments.length - 1];
+  if (!last || last === "[ticker]" || last === "intel") {
+    return "NVDAc";
+  }
+  return decodeURIComponent(last);
+}
+
 export async function GET(request: Request) {
   const startedAt = performance.now();
   let outcome = "success";
@@ -14,13 +27,11 @@ export async function GET(request: Request) {
   }
 
   try {
-    const pathname = new URL(request.url).pathname;
-    const segments = pathname.split("/").filter(Boolean);
-    const ticker = segments[segments.length - 1] || "NVDAc";
-
+    const ticker = extractTickerFromRequest(request);
     const runtime = await loadSpillwayRuntime();
     const res = await handlePaidIntelRequest(request, ticker, runtime.intelContext);
     if (res.status === 402) outcome = "payment_required";
+    else if (res.status >= 500) outcome = "upstream_error";
     else if (res.status >= 400) outcome = "client_error";
     return res;
   } catch (err) {

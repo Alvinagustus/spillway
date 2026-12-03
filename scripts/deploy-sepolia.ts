@@ -1,5 +1,5 @@
 import hre from "hardhat";
-import { parseUnits, type Address } from "viem";
+import { parseEther, parseUnits, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveAgentBuilderCode } from "../src/agent/builderCode.js";
 import { fetchTickerTelemetry } from "../src/b20/telemetry.js";
@@ -21,8 +21,20 @@ async function main() {
 
   if (agentAddress.toLowerCase() !== deployer.account.address.toLowerCase()) {
     const agentEth = await publicClient.getBalance({ address: agentAddress });
-    if (agentEth === 0n) {
-      console.warn(`WARNING: Agent EOA ${agentAddress} has 0 Base Sepolia ETH for gas.`);
+    if (agentEth < parseEther("0.002")) {
+      if (deployerEth >= parseEther("0.01")) {
+        console.log(`Funding Agent EOA ${agentAddress} with 0.005 ETH for Base Sepolia gas...`);
+        const fundHash = await deployer.sendTransaction({
+          to: agentAddress,
+          value: parseEther("0.005"),
+        });
+        const fundReceipt = await publicClient.waitForTransactionReceipt({ hash: fundHash });
+        if (fundReceipt.status !== "success") {
+          throw new Error(`Agent gas funding reverted: ${fundHash}`);
+        }
+      } else {
+        console.warn(`WARNING: Agent EOA ${agentAddress} has low Base Sepolia ETH (${agentEth}).`);
+      }
     }
   }
 

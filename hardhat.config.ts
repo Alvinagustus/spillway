@@ -2,6 +2,12 @@ import { defineConfig } from "hardhat/config";
 import hardhatViem from "@nomicfoundation/hardhat-viem";
 import hardhatNodeTestRunner from "@nomicfoundation/hardhat-node-test-runner";
 
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // .env.local is optional (e.g. in CI or Vercel)
+}
+
 const deployerKey = process.env.DEPLOYER_PRIVATE_KEY?.trim();
 
 export default defineConfig({

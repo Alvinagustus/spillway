@@ -7,18 +7,18 @@ interface DecisionTraceLogProps {
 
 export function DecisionTraceLog({ traces, recentTxHashes }: DecisionTraceLogProps) {
   return (
-    <section className="panel" aria-labelledby="trace-heading">
-      <div className="panel-header">
-        <h2 id="trace-heading" className="panel-title">
-          Agent Decision Trace &amp; Onchain Receipts
-        </h2>
-        <span className="panel-meta num">ERC-8021 + B20 Memo</span>
+    <section aria-labelledby="trace-heading">
+      <div className="night-panel-head">
+        <h3 id="trace-heading" className="night-panel-title">
+          Agent Decision Trace
+        </h3>
+        <span className="night-panel-meta num">ERC-8021 + B20 Memo</span>
       </div>
 
       {traces.length === 0 ? (
-        <p style={{ margin: 0, color: "var(--ink-muted)" }}>
-          Execute any control-desk action to inspect deterministic agent observations, smart
-          contract guardrails, and BaseScan transaction receipts.
+        <p style={{ margin: 0, color: "var(--on-night-muted)", fontSize: 14 }}>
+          Run any action on the Control Ticket to inspect deterministic agent observations, smart
+          contract guardrails, and live BaseScan receipts.
         </p>
       ) : (
         <ul className="trace-list">
@@ -26,14 +26,14 @@ export function DecisionTraceLog({ traces, recentTxHashes }: DecisionTraceLogPro
             <li key={t.id} className="trace-item">
               <div className="trace-head">
                 <strong>[{t.phase}]</strong>
-                <span style={{ color: "var(--ink-muted)" }}>{t.timestamp}</span>
+                <span style={{ color: "var(--on-night-muted)" }}>{t.timestamp}</span>
               </div>
-              <div>{t.summary}</div>
+              <div style={{ color: "#e2e8f0" }}>{t.summary}</div>
               {t.txHash && (
-                <div className="num" style={{ marginTop: 4 }}>
+                <div className="num" style={{ marginTop: 4, fontSize: 12 }}>
                   TX:{" "}
                   <a
-                    className="link"
+                    className="night-link"
                     href={`https://sepolia.basescan.org/tx/${t.txHash}`}
                     target="_blank"
                     rel="noreferrer"
@@ -43,7 +43,7 @@ export function DecisionTraceLog({ traces, recentTxHashes }: DecisionTraceLogPro
                 </div>
               )}
               {t.memo && (
-                <div className="num" style={{ color: "var(--ink-muted)", marginTop: 2 }}>
+                <div className="num" style={{ color: "var(--on-night-muted)", marginTop: 2, fontSize: 12 }}>
                   Memo: {t.memo.slice(0, 18)}…
                 </div>
               )}
@@ -53,15 +53,15 @@ export function DecisionTraceLog({ traces, recentTxHashes }: DecisionTraceLogPro
       )}
 
       {recentTxHashes.length > 0 && (
-        <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-          <div className="field-label" style={{ marginBottom: 6 }}>
+        <div style={{ marginTop: 16 }}>
+          <div className="metric-label" style={{ marginBottom: 8 }}>
             Recent Treasury Events on Base Sepolia
           </div>
-          <div className="num" style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12 }}>
+          <div className="num" style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: 12 }}>
             {recentTxHashes.slice(0, 5).map((hash) => (
               <a
                 key={hash}
-                className="link"
+                className="night-link"
                 href={`https://sepolia.basescan.org/tx/${hash}`}
                 target="_blank"
                 rel="noreferrer"

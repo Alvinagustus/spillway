@@ -14,24 +14,15 @@ export function B20MarketTable({
   loading,
 }: B20MarketTableProps) {
   return (
-    <section className="panel" aria-labelledby="market-heading">
-      <div className="panel-header">
-        <h2 id="market-heading" className="panel-title">
-          Live Base Mainnet B20 &amp; Chainlink NAV Feed
-        </h2>
-        <span className="panel-meta num">
-          {loading ? "Syncing multicall…" : `${assets.length} precompiles · Chain 8453`}
-        </span>
-      </div>
-
+    <div>
       <div className="market-scroll">
         <table className="market-table">
           <thead>
             <tr>
               <th>Ticker</th>
-              <th>Company</th>
+              <th>Issuer</th>
               <th className="right">Token NAV</th>
-              <th className="right">Multiplier</th>
+              <th className="right">uiMultiplier</th>
               <th className="right">Implied Share</th>
               <th className="right">UI Supply</th>
               <th className="right">Oracle</th>
@@ -53,21 +44,23 @@ export function B20MarketTable({
                   <td className="right num">${a.tokenNavUsd}</td>
                   <td className="right num">
                     {a.corporateActionDetected ? (
-                      <span className="pill pill-warn">{a.multiplierFormatted}x</span>
+                      <span className="status-tag status-warn">{a.multiplierFormatted}x</span>
                     ) : (
                       `${a.multiplierFormatted}x`
                     )}
                   </td>
-                  <td className="right num">${a.impliedSharePriceUsd}</td>
+                  <td className="right num">
+                    <strong>${a.impliedSharePriceUsd}</strong>
+                  </td>
                   <td className="right num">{a.uiShares}</td>
                   <td className="right">
                     <span
-                      className={`pill ${
+                      className={`status-tag ${
                         a.isTransfersPaused
-                          ? "pill-danger"
+                          ? "status-down"
                           : a.navStatus === "LIVE"
-                            ? "pill-ok"
-                            : "pill-warn"
+                            ? "status-up"
+                            : "status-warn"
                       }`}
                     >
                       {a.isTransfersPaused ? "PAUSED" : a.navStatus}
@@ -79,6 +72,17 @@ export function B20MarketTable({
           </tbody>
         </table>
       </div>
-    </section>
+
+      <div className="table-foot-note">
+        <span className="num">
+          {loading
+            ? "Syncing Base Mainnet multicall…"
+            : `${assets.length} Coinbase B20 precompiles · Chain 8453`}
+        </span>
+        <span>
+          Click any row to load it into the <a href="#desk" className="link-blue">x402 Control Ticket</a>
+        </span>
+      </div>
+    </div>
   );
 }

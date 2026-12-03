@@ -13,25 +13,25 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
   const ltvPct = h ? Math.min(100, (h.currentLtvBps / h.maxLtvBps) * 100) : 0;
 
   return (
-    <section className="panel" aria-labelledby="treasury-heading">
-      <div className="panel-header">
-        <h2 id="treasury-heading" className="panel-title">
-          Treasury Waterfall &amp; Working-Capital Ledger
-        </h2>
-        <span className="panel-meta num">
+    <section aria-labelledby="treasury-heading">
+      <div className="night-panel-head">
+        <h3 id="treasury-heading" className="night-panel-title">
+          Treasury Waterfall &amp; Working Capital
+        </h3>
+        <span className="night-panel-meta num">
           {treasury ? `Chain ${treasury.chainId} · Builder ${treasury.builderCode}` : "Base Sepolia"}
         </span>
       </div>
 
       {unavailableReason && (
-        <div className="notice-bar" role="status">
-          <strong>Sepolia execution runtime not configured yet:</strong> {unavailableReason}. Live
-          Base Mainnet B20 telemetry below remains active.
+        <div className="night-alert" role="status">
+          <strong>Sepolia runtime notice:</strong> {unavailableReason}. Live Base Mainnet B20
+          telemetry remains active.
         </div>
       )}
 
       {h?.creditFrozen && (
-        <div className="notice-bar notice-danger" role="alert">
+        <div className="night-alert" role="alert">
           <strong>Credit Frozen:</strong>{" "}
           {h.priceStale
             ? "B20 uiMultiplier changed; reference price re-anchor required."
@@ -41,11 +41,11 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
         </div>
       )}
 
-      <div className="waterfall-track">
-        <div className="stage-box">
-          <div className="stage-label">1. Operating Reserve (Locked)</div>
-          <div className="stage-value">{h ? `${h.operatingReserve} USDC` : "—"}</div>
-          <div className="stage-sub num">
+      <div className="waterfall-metrics">
+        <div>
+          <div className="metric-label">1. Operating Reserve</div>
+          <div className="metric-val">{h ? `${h.operatingReserve} USDC` : "—"}</div>
+          <div className="metric-sub num">
             Floor: {h ? `${h.operatingReserveFloor} USDC` : "—"}
           </div>
           <div className="bar-rail">
@@ -56,10 +56,10 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
           </div>
         </div>
 
-        <div className="stage-box">
-          <div className="stage-label">2. Working-Capital Debt</div>
-          <div className="stage-value">{h ? `${h.debtUsdc} USDC` : "—"}</div>
-          <div className="stage-sub num">
+        <div>
+          <div className="metric-label">2. Working-Capital Debt</div>
+          <div className="metric-val">{h ? `${h.debtUsdc} USDC` : "—"}</div>
+          <div className="metric-sub num">
             LTV: {h ? `${(h.currentLtvBps / 100).toFixed(2)}% / ${(h.maxLtvBps / 100).toFixed(0)}%` : "—"}
           </div>
           <div className="bar-rail">
@@ -70,10 +70,10 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
           </div>
         </div>
 
-        <div className="stage-box">
-          <div className="stage-label">3. B20 Stock Treasury (Overflow)</div>
-          <div className="stage-value">{h ? `${h.b20UiShares} sh` : "—"}</div>
-          <div className="stage-sub num">
+        <div>
+          <div className="metric-label">3. B20 Stock Treasury</div>
+          <div className="metric-val">{h ? `${h.b20UiShares} sh` : "—"}</div>
+          <div className="metric-sub num">
             Collateral: {h ? `$${h.collateralValueUsdc}` : "—"}
           </div>
           <div className="bar-rail">
@@ -85,7 +85,7 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
         </div>
       </div>
 
-      <table className="kv-table">
+      <table className="night-kv">
         <tbody>
           <tr>
             <th>Investable Surplus Queue</th>
@@ -104,7 +104,7 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
             <td>
               {treasury ? (
                 <a
-                  className="link"
+                  className="night-link"
                   href={`https://sepolia.basescan.org/address/${treasury.treasuryAddress}`}
                   target="_blank"
                   rel="noreferrer"

@@ -21,7 +21,8 @@ export function AgentControlDesk({
   lastNegativeProof,
 }: AgentControlDeskProps) {
   const [copied, setCopied] = useState(false);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://spillway.vercel.app";
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "https://spillway-base.vercel.app";
   const curlCmd = `curl -i ${origin}/api/intel/${selectedTicker}`;
 
   async function copyCurl() {
@@ -31,12 +32,12 @@ export function AgentControlDesk({
   }
 
   return (
-    <section className="panel" aria-labelledby="desk-heading">
-      <div className="panel-header">
-        <h2 id="desk-heading" className="panel-title">
-          x402 &amp; Treasury Control Desk
-        </h2>
-        <span className="panel-meta">Base Sepolia Execution</span>
+    <section className="control-ticket" aria-labelledby="desk-heading">
+      <div className="ticket-head">
+        <h3 id="desk-heading" className="ticket-title">
+          x402 Control Ticket
+        </h3>
+        <span className="ticket-meta num">Base Sepolia</span>
       </div>
 
       <div className="field-group">
@@ -45,7 +46,7 @@ export function AgentControlDesk({
         </label>
         <select
           id="ticker-select"
-          className="select-input"
+          className="select-underline"
           value={selectedTicker}
           onChange={(e) => onSelectTicker(e.target.value)}
         >
@@ -57,10 +58,10 @@ export function AgentControlDesk({
         </select>
       </div>
 
-      <div className="btn-grid">
+      <div className="btn-stack">
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn-ticket btn-ticket-primary"
           disabled={busyAction !== null}
           onClick={() => onRunAction("buy_intel_x402", { ticker: selectedTicker })}
         >
@@ -69,10 +70,10 @@ export function AgentControlDesk({
             : `Buy ${selectedTicker} Intel via x402 (5 USDC)`}
         </button>
 
-        <div className="btn-row">
+        <div className="btn-pair">
           <button
             type="button"
-            className="btn"
+            className="btn-ticket"
             disabled={busyAction !== null}
             onClick={() => onRunAction("spend_operating_cost", { amountUsdc: "5" })}
           >
@@ -80,7 +81,7 @@ export function AgentControlDesk({
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn-ticket"
             disabled={busyAction !== null}
             onClick={() => onRunAction("draw_working_capital")}
           >
@@ -88,10 +89,10 @@ export function AgentControlDesk({
           </button>
         </div>
 
-        <div className="btn-row">
+        <div className="btn-pair">
           <button
             type="button"
-            className="btn btn-danger"
+            className="btn-ticket btn-ticket-danger"
             disabled={busyAction !== null}
             onClick={() => onRunAction("crash_collateral_price")}
           >
@@ -99,7 +100,7 @@ export function AgentControlDesk({
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn-ticket"
             disabled={busyAction !== null}
             onClick={() => onRunAction("restore_collateral_price")}
           >
@@ -109,7 +110,7 @@ export function AgentControlDesk({
 
         <button
           type="button"
-          className="btn btn-danger"
+          className="btn-ticket btn-ticket-danger"
           disabled={busyAction !== null}
           onClick={() => onRunAction("simulate_illegal_reserve_spend", { amountUsdc: "10" })}
         >
@@ -120,7 +121,7 @@ export function AgentControlDesk({
       </div>
 
       {lastNegativeProof && (
-        <div className="notice-bar notice-danger" style={{ marginTop: 14, marginBottom: 0 }}>
+        <div className="ticket-proof">
           <strong>Onchain Revert Verified:</strong> <code>{lastNegativeProof.errorName}</code>
           <div className="num" style={{ fontSize: 11, marginTop: 4 }}>
             {lastNegativeProof.rawMessage}
@@ -129,17 +130,15 @@ export function AgentControlDesk({
       )}
 
       {lastIntelJson && (
-        <div style={{ marginTop: 14 }}>
-          <div className="field-label" style={{ marginBottom: 6 }}>
-            Latest Paid x402 Intelligence Payload
-          </div>
-          <pre className="code-block" style={{ maxHeight: 220 }}>
+        <div style={{ marginTop: 16 }}>
+          <div className="field-label">Latest Paid x402 Intelligence Payload</div>
+          <pre className="ticket-code" style={{ maxHeight: 200 }}>
             {lastIntelJson}
           </pre>
         </div>
       )}
 
-      <div style={{ marginTop: 16 }}>
+      <div style={{ marginTop: 18 }}>
         <div
           style={{
             display: "flex",
@@ -148,12 +147,19 @@ export function AgentControlDesk({
             marginBottom: 6,
           }}
         >
-          <span className="field-label">External Agent x402 Probe</span>
-          <button type="button" className="btn" style={{ padding: "3px 8px" }} onClick={copyCurl}>
+          <span className="field-label" style={{ marginBottom: 0 }}>
+            External Agent x402 Probe
+          </span>
+          <button
+            type="button"
+            className="btn-ticket"
+            style={{ padding: "4px 10px", fontSize: 11 }}
+            onClick={copyCurl}
+          >
             {copied ? "Copied" : "Copy"}
           </button>
         </div>
-        <pre className="code-block">{curlCmd}</pre>
+        <pre className="ticket-code">{curlCmd}</pre>
       </div>
     </section>
   );

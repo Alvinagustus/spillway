@@ -2,8 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { AgentControlDesk } from "./components/AgentControlDesk.js";
 import { B20MarketTable } from "./components/B20MarketTable.js";
 import { DecisionTraceLog } from "./components/DecisionTraceLog.js";
+import { SpillwayHeroVisual } from "./components/SpillwayHeroVisual.js";
 import { TreasuryWaterfall } from "./components/TreasuryWaterfall.js";
 import type { B20AssetTelemetry, TraceEntry, TreasuryApiResponse } from "./types.js";
+
+const GITHUB_URL =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_URL ||
+  "https://github.com/alvinagustus/spillway";
 
 export function App() {
   const [assets, setAssets] = useState<B20AssetTelemetry[]>([]);
@@ -19,20 +24,25 @@ export function App() {
     rawMessage: string;
   } | null>(null);
   const [traces, setTraces] = useState<TraceEntry[]>([]);
+  const [scrolled, setScrolled] = useState(false);
 
-  const pushTrace = useCallback(
-    (entry: Omit<TraceEntry, "id" | "timestamp">) => {
-      setTraces((prev) => [
-        {
-          id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-          timestamp: new Date().toLocaleTimeString(),
-          ...entry,
-        },
-        ...prev.slice(0, 14),
-      ]);
-    },
-    [],
-  );
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const pushTrace = useCallback((entry: Omit<TraceEntry, "id" | "timestamp">) => {
+    setTraces((prev) => [
+      {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString(),
+        ...entry,
+      },
+      ...prev.slice(0, 14),
+    ]);
+  }, []);
 
   const refreshAll = useCallback(async () => {
     setTelemetryLoading(true);
@@ -46,7 +56,10 @@ export function App() {
         setTreasury((await trRes.json()) as TreasuryApiResponse);
         setTreasuryErr(null);
       } else {
-        const errBody = (await trRes.json().catch(() => ({}))) as { detail?: string; error?: string };
+        const errBody = (await trRes.json().catch(() => ({}))) as {
+          detail?: string;
+          error?: string;
+        };
         setTreasuryErr(errBody.detail || errBody.error || `HTTP ${trRes.status}`);
       }
     } catch (err) {
@@ -130,43 +143,142 @@ export function App() {
   );
 
   return (
-    <div className="page-shell">
-      <header className="topbar">
-        <div>
-          <h1 className="brand-title">Spillway</h1>
-          <p className="brand-subtitle">
-            x402 revenue fills the operating reserve first. Only the overflow buys B20 tokenized
-            stocks on Base.
-          </p>
+    <div>
+      {/* Sticky 3-Zone Navigation */}
+      <nav className={`site-nav ${scrolled ? "site-nav--scrolled" : ""}`} aria-label="Primary">
+        <div className="wrap nav-inner">
+          <a href="#top" className="nav-brand">
+            Spillway
+          </a>
+          <div className="nav-links">
+            <a href="#how" className="nav-link">
+              How it works
+            </a>
+            <a href="#markets" className="nav-link">
+              Markets
+            </a>
+            <a href="#desk" className="nav-link">
+              Live desk
+            </a>
+            <a href="#proof" className="nav-link">
+              Proof &amp; FAQ
+            </a>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="nav-link">
+              GitHub ↗
+            </a>
+          </div>
+          <a href="#desk" className="nav-cta">
+            Open live desk
+          </a>
+        </div>
+      </nav>
+
+      {/* 1. Dark Atmospheric Hero + Bottom Live Ticker Tape */}
+      <header id="top" className="hero">
+        <div className="wrap hero-grid">
+          <div>
+            <h1 className="hero-title">Reserve first. Overflow into stocks.</h1>
+            <p className="hero-lede">
+              An autonomous treasury rail on Base. Paid x402 intelligence revenue fills the
+              agent&apos;s operating reserve floor first; only the overflow buys B20 tokenized
+              stocks as working-capital collateral.
+            </p>
+            <div className="hero-actions">
+              <a href="#desk" className="btn-pill btn-pill-primary">
+                Try live x402 desk
+              </a>
+              <a href="#proof" className="btn-pill btn-pill-ghost">
+                Inspect onchain proof
+              </a>
+            </div>
+            <div className="hero-status num">
+              <span>Base Mainnet Telemetry (8453)</span>
+              <span>·</span>
+              <span>Base Sepolia Execution (84532)</span>
+              <span>·</span>
+              <a href="/.well-known/agent.json" target="_blank" rel="noreferrer" className="night-link">
+                agent.json
+              </a>
+            </div>
+          </div>
+
+          <SpillwayHeroVisual health={treasury?.health} builderCode={treasury?.builderCode} />
         </div>
 
-        <div className="topbar-meta">
-          <span className="pill">Base Mainnet Telemetry</span>
-          <span className="pill">Base Sepolia Execution</span>
-          <a className="pill link" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
-            agent.json
-          </a>
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "4px 10px" }}
-            disabled={telemetryLoading}
-            onClick={() => void refreshAll()}
-          >
-            {telemetryLoading ? "Refreshing…" : "Refresh"}
-          </button>
+        {/* Full-Bleed Live B20 Ticker Tape */}
+        <div className="ticker-tape" aria-label="Live Base Mainnet B20 prices">
+          <div className="wrap ticker-tape-inner num">
+            <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
+            {assets.length > 0 ? (
+              assets.map((a) => (
+                <span key={a.ticker} className="ticker-item">
+                  <strong>{a.ticker}</strong>
+                  <span>${a.impliedSharePriceUsd}</span>
+                  {a.corporateActionDetected && (
+                    <span className="ticker-split">
+                      {Number(a.multiplierFormatted).toFixed(2)}x
+                    </span>
+                  )}
+                </span>
+              ))
+            ) : (
+              <span style={{ color: "var(--muted)" }}>Loading 10 Base Mainnet B20 feeds…</span>
+            )}
+          </div>
         </div>
       </header>
 
-      {actionError && (
-        <div className="notice-bar notice-danger" role="alert">
-          <strong>Action Notice:</strong> {actionError}
-        </div>
-      )}
+      {/* 2. Light Paper Band: How Spillway Works */}
+      <section id="how" className="band-paper">
+        <div className="wrap">
+          <div className="section-head">
+            <h2 className="section-title">Earn first, lock runway, invest only surplus.</h2>
+            <p className="section-intro">
+              Most agent treasuries gamble their operating cash. Spillway enforces the reserve floor
+              in Solidity before a single cent buys stock exposure.
+            </p>
+          </div>
 
-      <main className="grid-main">
-        <div className="stack">
-          <TreasuryWaterfall treasury={treasury} unavailableReason={treasuryErr} />
+          <div className="how-grid">
+            <div>
+              <div className="how-step-num">01 / COLLECT</div>
+              <h3 className="how-step-title">Monetize B20 intel via x402</h3>
+              <p className="how-step-body">
+                Clients request <code>/api/intel/:ticker</code>, receive HTTP 402, and settle
+                5 USDC via EIP-3009 directly into <code>SpillwayTreasury</code>.
+              </p>
+            </div>
+            <div>
+              <div className="how-step-num">02 / PROTECT</div>
+              <h3 className="how-step-title">Fill operating reserve &amp; repay debt</h3>
+              <p className="how-step-body">
+                Incoming revenue tops up the locked USDC reserve floor first and clears any
+                outstanding working-capital debt before overflow is unlocked.
+              </p>
+            </div>
+            <div>
+              <div className="how-step-num">03 / OVERFLOW</div>
+              <h3 className="how-step-title">Accumulate B20 &amp; cap credit at 30% LTV</h3>
+              <p className="how-step-body">
+                Surplus buys B20 stock exposure with ERC-8021 Builder Code attribution. If reserve
+                dips, the agent draws capped credit or deleverages automatically.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Light Alt Band: Live Base Mainnet B20 Markets */}
+      <section id="markets" className="band-paper-alt">
+        <div className="wrap">
+          <div className="section-head">
+            <h2 className="section-title">Live Base Mainnet B20 &amp; Chainlink NAV.</h2>
+            <p className="section-intro">
+              Read directly from Coinbase B20 precompiles and Chainlink feeds on Chain 8453,
+              normalizing stock splits via <code>uiMultiplier()</code>.
+            </p>
+          </div>
+
           <B20MarketTable
             assets={assets}
             selectedTicker={selectedTicker}
@@ -174,31 +286,187 @@ export function App() {
             loading={telemetryLoading}
           />
         </div>
+      </section>
 
-        <div className="stack">
-          <AgentControlDesk
-            assets={assets}
-            selectedTicker={selectedTicker}
-            onSelectTicker={setSelectedTicker}
-            busyAction={busyAction}
-            onRunAction={handleRunAction}
-            lastIntelJson={lastIntelJson}
-            lastNegativeProof={lastNegativeProof}
-          />
-          <DecisionTraceLog
-            traces={traces}
-            recentTxHashes={treasury?.recentEvents?.latestTxHashes ?? []}
-          />
+      {/* 4. Dark Band: Live Treasury Telemetry + Raised Paper Control Ticket */}
+      <section id="desk" className="band-night">
+        <div className="wrap">
+          <div className="section-head">
+            <h2 className="section-title">Live treasury desk on Base Sepolia.</h2>
+            <p className="section-intro">
+              Execute real x402 settlements, pay operating costs, draw capped working capital, or
+              test the onchain <code>ReserveFloorProtected</code> revert guard.
+            </p>
+          </div>
+
+          {actionError && (
+            <div className="night-alert" role="alert">
+              <strong>Action Notice:</strong> {actionError}
+            </div>
+          )}
+
+          <div className="desk-grid">
+            <div style={{ display: "flex", flexDirection: "column", gap: 40 }}>
+              <TreasuryWaterfall treasury={treasury} unavailableReason={treasuryErr} />
+              <DecisionTraceLog
+                traces={traces}
+                recentTxHashes={treasury?.recentEvents?.latestTxHashes ?? []}
+              />
+            </div>
+
+            <AgentControlDesk
+              assets={assets}
+              selectedTicker={selectedTicker}
+              onSelectTicker={setSelectedTicker}
+              busyAction={busyAction}
+              onRunAction={handleRunAction}
+              lastIntelJson={lastIntelJson}
+              lastNegativeProof={lastNegativeProof}
+            />
+          </div>
         </div>
-      </main>
+      </section>
 
-      <footer className="footer">
-        <span>
-          Informational telemetry only; not investment advice. Tokenized stocks on Base are offered
-          under Regulation S exclusively to eligible non-US persons and confer zero shareholder
-          voting rights.
-        </span>
-        <span className="num">Protocol: x402 v2 · ERC-8021 · B20 / ERC-8056</span>
+      {/* 5. Light Paper Band: Onchain Proof & FAQ */}
+      <section id="proof" className="band-paper">
+        <div className="wrap">
+          <div className="section-head">
+            <h2 className="section-title">Verified onchain, open to inspect.</h2>
+            <p className="section-intro">
+              Every reserve lock, overflow B20 purchase, and ERC-8021 builder attribution is
+              verifiable on Base Sepolia and in the public source repository.
+            </p>
+          </div>
+
+          <div className="proof-grid">
+            <div>
+              <div className="field-label">Treasury Contract (Sepolia)</div>
+              <div className="proof-val">
+                {treasury ? (
+                  <a
+                    className="link-blue"
+                    href={`https://sepolia.basescan.org/address/${treasury.treasuryAddress}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {treasury.treasuryAddress.slice(0, 10)}…{treasury.treasuryAddress.slice(-8)} ↗
+                  </a>
+                ) : (
+                  "0xc21c82b6…35a8"
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="field-label">ERC-8021 Builder Code</div>
+              <div className="proof-val">{treasury?.builderCode ?? "bc_p16u0hwo"}</div>
+            </div>
+            <div>
+              <div className="field-label">Agent Discovery</div>
+              <div className="proof-val">
+                <a className="link-blue" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
+                  /.well-known/agent.json ↗
+                </a>
+              </div>
+            </div>
+            <div>
+              <div className="field-label">Source Repository</div>
+              <div className="proof-val">
+                <a className="link-blue" href={GITHUB_URL} target="_blank" rel="noreferrer">
+                  GitHub (MIT) ↗
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div className="faq-list">
+            <details className="faq-item">
+              <summary>
+                <span>How does the reserve-first waterfall prevent over-investing?</span>
+                <span className="num">+</span>
+              </summary>
+              <p className="faq-answer">
+                <code>SpillwayTreasury.sol</code> separates <code>operatingReserve</code> from{" "}
+                <code>investableSurplus</code>. Calling <code>investOverflow()</code> while
+                surplus is below the requested amount reverts onchain with{" "}
+                <code>ReserveFloorProtected</code>, making operating cash mathematically
+                untouchable by stock purchases.
+              </p>
+            </details>
+            <details className="faq-item">
+              <summary>
+                <span>Why does SNDKc show an 8.00x multiplier?</span>
+                <span className="num">+</span>
+              </summary>
+              <p className="faq-answer">
+                Coinbase B20 tokens adjust for stock splits and dividends via{" "}
+                <code>uiMultiplier()</code>. Dividing Chainlink Token NAV by{" "}
+                <code>uiMultiplier()</code> yields the true implied share price, and{" "}
+                <code>SpillwayTreasury</code> freezes credit if the multiplier drifts before
+                re-anchoring.
+              </p>
+            </details>
+            <details className="faq-item">
+              <summary>
+                <span>What is the difference between Mainnet and Sepolia here?</span>
+                <span className="num">+</span>
+              </summary>
+              <p className="faq-answer">
+                Market prices, supplies, pause flags, and <code>uiMultiplier()</code> are read live
+                from Base Mainnet (Chain 8453). All x402 EIP-3009 USDC settlements, B20 overflow
+                buys, and working-capital credit draws execute on Base Sepolia (Chain 84532).
+              </p>
+            </details>
+            <details className="faq-item">
+              <summary>
+                <span>Can an AI/LLM model replace the deterministic controller?</span>
+                <span className="num">+</span>
+              </summary>
+              <p className="faq-answer">
+                Yes. The deterministic controller keeps hackathon runs reproducible, while{" "}
+                <code>SpillwayTreasury.sol</code> enforces hard reserve, LTV, and pause guardrails
+                onchain so an LLM strategist plugged in via Vercel AI SDK cannot violate treasury
+                invariants.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer with Full Risk & Regulatory Disclaimers + GitHub */}
+      <footer className="site-footer">
+        <div className="wrap">
+          <div className="footer-top">
+            <strong style={{ color: "#ffffff", fontFamily: "var(--display)", fontSize: 18 }}>
+              Spillway
+            </strong>
+            <div className="footer-links">
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+                GitHub Repository
+              </a>
+              <a href="/.well-known/agent.json" target="_blank" rel="noreferrer">
+                A2A Agent Card
+              </a>
+              <a
+                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0xc21c82b606b300eeea2d94bd39cf6433cfe035a8"}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                BaseScan Sepolia
+              </a>
+            </div>
+          </div>
+
+          <p className="footer-disclaimer">
+            <strong>Risk &amp; Regulatory Disclaimer:</strong> Spillway smart contracts deployed on
+            Base Sepolia are experimental, unaudited, and provided strictly for hackathon
+            demonstration and research purposes. Nothing on this site constitutes financial, legal,
+            or investment advice. Informational telemetry is read from Base Mainnet B20 precompiles
+            and Chainlink feeds without warranty of uptime or accuracy. Tokenized stocks on Base are
+            offered under Regulation S exclusively to eligible non-US persons and confer zero
+            shareholder voting rights; US-origin execution requests are blocked (HTTP 451). Released
+            under the MIT License.
+          </p>
+        </div>
       </footer>
     </div>
   );

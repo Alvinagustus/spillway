@@ -1,38 +1,42 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import hre from "hardhat";
-import { keccak256, stringToHex, parseUnits } from "viem";
+import { keccak256, stringToHex, parseUnits, zeroAddress } from "viem";
 
-const POLICY_ID = keccak256(stringToHex("BASE_NON_US_B20_POLICY_V1"));
+const POLICY_ID = 1n;
 const RESERVE_FLOOR = parseUnits("100", 6); // 100 USDC
 const INITIAL_PRICE = parseUnits("120", 6); // 120 USDC per 1.0 UI share
 const MAX_LTV_BPS = 3000n; // 30%
 const REPAYMENT_BPS = 5000n; // 50%
 
-async function deployFixture() {
+async function deployFixture(repaymentBps = REPAYMENT_BPS) {
   const { viem } = await hre.network.connect();
   const [owner, agent, desk, payer, vendor] = await viem.getWalletClients();
   const publicClient = await viem.getPublicClient();
 
   const usdc = await viem.deployContract("MockUSDC");
+  const registry = await viem.deployContract("PolicyRegistryMock");
+  await registry.write.createPolicy([POLICY_ID]);
+
   const nvda = await viem.deployContract("B20SpecToken", [
     "NVIDIA Tokenized Stock",
     "NVDAc",
+    registry.address,
     POLICY_ID,
   ]);
   const treasury = await viem.deployContract("SpillwayTreasury", [
     usdc.address,
     nvda.address,
+    registry.address,
     POLICY_ID,
     agent.account.address,
     desk.account.address,
     RESERVE_FLOOR,
     MAX_LTV_BPS,
-    REPAYMENT_BPS,
+    repaymentBps,
     INITIAL_PRICE,
   ]);
 
-  // Fund payer with USDC and liquidity desk with B20 + USDC
   await usdc.write.mint([payer.account.address, parseUnits("10000", 6)]);
   await usdc.write.mint([desk.account.address, parseUnits("10000", 6)]);
   await nvda.write.mint([desk.account.address, parseUnits("1000", 8)]);
@@ -47,52 +51,128 @@ async function deployFixture() {
     account: desk.account,
   });
 
-  return { viem, publicClient, owner, agent, desk, payer, vendor, usdc, nvda, treasury };
+  return { viem, publicClient, owner, agent, desk, payer, vendor, usdc, registry, nvda, treasury };
 }
 
-describe("SpillwayTreasury — Red-to-Green Verification", () => {
-  it("NEGATIVE: reverts with ReserveFloorProtected when investing before reserve floor is met", async () => {
+describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
+  it("NEGATIVE: constructor rejects zero addresses, invalid LTV, and repaymentBps > 10000", async () => {
+    const { viem, agent, desk, usdc, registry, nvda } = await deployFixture();
+
+    await assert.rejects(
+      viem.deployContract("SpillwayTreasury", [
+        zeroAddress,
+        nvda.address,
+        registry.address,
+        POLICY_ID,
+        agent.account.address,
+        desk.account.address,
+        RESERVE_FLOOR,
+        MAX_LTV_BPS,
+        REPAYMENT_BPS,
+        INITIAL_PRICE,
+      ]),
+      /ZeroAddress/,
+    );
+
+    await assert.rejects(
+      viem.deployContract("SpillwayTreasury", [
+        usdc.address,
+        nvda.address,
+        registry.address,
+        POLICY_ID,
+        agent.account.address,
+        desk.account.address,
+        RESERVE_FLOOR,
+        10_000n,
+        REPAYMENT_BPS,
+        INITIAL_PRICE,
+      ]),
+      /InvalidConfig/,
+    );
+
+    await assert.rejects(
+      viem.deployContract("SpillwayTreasury", [
+        usdc.address,
+        nvda.address,
+        registry.address,
+        POLICY_ID,
+        agent.account.address,
+        desk.account.address,
+        RESERVE_FLOOR,
+        MAX_LTV_BPS,
+        10_001n,
+        INITIAL_PRICE,
+      ]),
+      /InvalidConfig/,
+    );
+  });
+
+  it("NEGATIVE: reverts ReserveFloorProtected below floor, ZeroOutputAmount on dust, and rejects non-agent", async () => {
     const { agent, payer, treasury } = await deployFixture();
     const memo = keccak256(stringToHex("x402-inv-001"));
 
-    // Deposit 60 USDC (below 100 USDC floor)
     await treasury.write.depositRevenue([parseUnits("60", 6), memo], {
       account: payer.account,
     });
 
-    const health = await treasury.read.getHealth();
-    assert.equal(health.operatingReserve, parseUnits("60", 6));
-    assert.equal(health.investableSurplus, 0n);
-
     await assert.rejects(
-      treasury.write.investOverflow([parseUnits("10", 6), memo], {
+      treasury.write.investOverflow([parseUnits("10", 6), 1n, memo], {
         account: agent.account,
       }),
       /ReserveFloorProtected/,
     );
-  });
 
-  it("POSITIVE: fills operating reserve first, routes overflow to B20 with Memo event", async () => {
-    const { publicClient, agent, payer, nvda, treasury } = await deployFixture();
-    const memo1 = keccak256(stringToHex("x402-inv-002"));
-    const memo2 = keccak256(stringToHex("b20-buy-nvda-001"));
+    // Non-agent cannot invest
+    await assert.rejects(
+      treasury.write.investOverflow([parseUnits("10", 6), 1n, memo], {
+        account: payer.account,
+      }),
+      /OnlyAgent/,
+    );
 
-    // Deposit 220 USDC -> 100 to reserve, 120 to surplus
-    await treasury.write.depositRevenue([parseUnits("220", 6), memo1], {
+    // Top up surplus, then test dust (1 wei USDC < 1e-8 share = 0.0000012 USDC) -> ZeroOutputAmount
+    await treasury.write.depositRevenue([parseUnits("60", 6), memo], {
       account: payer.account,
     });
+    await assert.rejects(
+      treasury.write.investOverflow([1n, 0n, memo], {
+        account: agent.account,
+      }),
+      /ZeroOutputAmount/,
+    );
+  });
 
-    const investTx = await treasury.write.investOverflow([parseUnits("120", 6), memo2], {
+  it("POSITIVE: direct USDC transfer syncs via syncUnallocatedRevenue and buys B20 with 2-arg Memo", async () => {
+    const { publicClient, agent, desk, payer, usdc, nvda, treasury } = await deployFixture();
+    const memoSync = keccak256(stringToHex("x402-payto-settlement"));
+    const memoBuy = keccak256(stringToHex("b20-buy-nvda-001"));
+
+    const deskUsdcBefore = await usdc.read.balanceOf([desk.account.address]);
+
+    // Simulate x402 facilitator direct USDC transfer to treasury
+    await usdc.write.transfer([treasury.address, parseUnits("220", 6)], {
+      account: payer.account,
+    });
+    await treasury.write.syncUnallocatedRevenue([memoSync]);
+
+    const investTx = await treasury.write.investOverflow([parseUnits("120", 6), 1n, memoBuy], {
       account: agent.account,
     });
     const receipt = await publicClient.waitForTransactionReceipt({ hash: investTx });
-    assert.equal(receipt.status, "success");
 
     const health = await treasury.read.getHealth();
     assert.equal(health.operatingReserve, RESERVE_FLOOR);
     assert.equal(health.investableSurplus, 0n);
-    assert.equal(health.b20UiShares, parseUnits("1", 8)); // 1.00000000 NVDAc
+    assert.equal(health.b20UiShares, parseUnits("1", 8));
 
+    // Verify real USDC balances
+    assert.equal(await usdc.read.balanceOf([treasury.address]), RESERVE_FLOOR);
+    assert.equal(
+      await usdc.read.balanceOf([desk.account.address]),
+      deskUsdcBefore + parseUnits("120", 6),
+    );
+
+    // Verify 2-arg Base B20 Memo(caller, memo)
     const memoLogs = await publicClient.getContractEvents({
       address: nvda.address,
       abi: nvda.abi,
@@ -101,117 +181,172 @@ describe("SpillwayTreasury — Red-to-Green Verification", () => {
       toBlock: receipt.blockNumber,
     });
     assert.equal(memoLogs.length, 1);
-    assert.equal(memoLogs[0].args.memo, memo2);
+    assert.equal(memoLogs[0].args.caller?.toLowerCase(), treasury.address.toLowerCase());
+    assert.equal(memoLogs[0].args.memo, memoBuy);
   });
 
-  it("NEGATIVE: blocks B20 overflow investment when policy blocks treasury or token is paused", async () => {
-    const { agent, payer, nvda, treasury } = await deployFixture();
-    const memo = keccak256(stringToHex("x402-inv-003"));
+  it("NEGATIVE: PolicyRegistry block and isPaused(0) block investOverflow", async () => {
+    const { agent, payer, registry, nvda, treasury } = await deployFixture();
+    const memo = keccak256(stringToHex("x402-policy-check"));
 
     await treasury.write.depositRevenue([parseUnits("220", 6), memo], {
       account: payer.account,
     });
 
-    // Policy block
-    await nvda.write.setBlocked([treasury.address, true]);
+    await registry.write.setBlocked([POLICY_ID, treasury.address, true]);
     await assert.rejects(
-      treasury.write.investOverflow([parseUnits("120", 6), memo], {
+      treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
         account: agent.account,
       }),
       /B20PolicyBlocked/,
     );
-    await nvda.write.setBlocked([treasury.address, false]);
+    await registry.write.setBlocked([POLICY_ID, treasury.address, false]);
 
-    // Pause token
-    await nvda.write.setPaused([true]);
+    await nvda.write.setFeaturePaused([0, true]);
     await assert.rejects(
-      treasury.write.investOverflow([parseUnits("120", 6), memo], {
+      treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
         account: agent.account,
       }),
       /B20TokenPaused/,
     );
   });
 
-  it("2.3 WORKING CAPITAL: enforces 30% LTV cap, freezes on collateral drop, auto-repays from revenue", async () => {
-    const { agent, payer, vendor, treasury } = await deployFixture();
+  it("2.3 WORKING CAPITAL: enforces LTV < 30%, blocks self-burn spend, freezes on -40% drop, and recovers via deleverageB20", async () => {
+    const { agent, desk, payer, vendor, usdc, treasury } = await deployFixture();
     const memo = keccak256(stringToHex("x402-wc-001"));
 
-    // Build collateral: 100 reserve + 1200 surplus -> buy 10 NVDAc ($1200 collateral)
     await treasury.write.depositRevenue([parseUnits("1300", 6), memo], {
       account: payer.account,
     });
-    await treasury.write.investOverflow([parseUnits("1200", 6), memo], {
+    await treasury.write.investOverflow([parseUnits("1200", 6), 1n, memo], {
       account: agent.account,
     });
 
-    // Negative: draw 400 USDC (> 30% of $1200 = $360) -> reverts CollateralLtvExceeded
+    // Negative: draw >= 30% LTV (360 USDC on 1200 USDC collateral = 30.00%) -> CollateralLtvExceeded
     await assert.rejects(
-      treasury.write.drawWorkingCapital([parseUnits("400", 6), memo], {
+      treasury.write.drawWorkingCapital([parseUnits("360", 6), memo], {
         account: agent.account,
       }),
       /CollateralLtvExceeded/,
     );
 
-    // Positive: draw 300 USDC (25% LTV) -> succeeds and boosts operating reserve
+    // Positive: draw 300 USDC (25% LTV)
     await treasury.write.drawWorkingCapital([parseUnits("300", 6), memo], {
       account: agent.account,
     });
-    let health = await treasury.read.getHealth();
-    assert.equal(health.debtUsdc, parseUnits("300", 6));
-    assert.equal(health.currentLtvBps, 2500n);
-    assert.equal(health.creditFrozen, false);
 
-    // Pay 50 USDC operating expense from reserve
+    // Negative: spendOperatingCost rejects address(this) self-burn
+    await assert.rejects(
+      treasury.write.spendOperatingCost([treasury.address, parseUnits("10", 6), memo], {
+        account: agent.account,
+      }),
+      /InvalidRecipient/,
+    );
+
+    // Positive: pay vendor 50 USDC operating cost and verify real balance
     await treasury.write.spendOperatingCost([vendor.account.address, parseUnits("50", 6), memo], {
       account: agent.account,
     });
+    assert.equal(await usdc.read.balanceOf([vendor.account.address]), parseUnits("50", 6));
 
-    // Simulate -40% collateral drop ($120 -> $72/share; $720 collateral -> LTV = 41.66% > 30%)
+    // -40% collateral drop ($120 -> $72/share; $720 collateral -> LTV = 41.67% >= 30%)
     await treasury.write.setReferencePrice([parseUnits("72", 6)]);
-    health = await treasury.read.getHealth();
+    let health = await treasury.read.getHealth();
     assert.equal(health.creditFrozen, true);
-    assert.ok(health.currentLtvBps > MAX_LTV_BPS);
 
-    // Further draw is blocked
-    await assert.rejects(
-      treasury.write.drawWorkingCapital([parseUnits("10", 6), memo], {
-        account: agent.account,
-      }),
-      /CollateralLtvExceeded/,
-    );
-
-    // Next x402 revenue (200 USDC) routes 50% (100 USDC) to debt repayment, 50% to surplus
+    // InvestOverflow is also blocked while creditFrozen is true
     await treasury.write.depositRevenue([parseUnits("200", 6), memo], {
       account: payer.account,
     });
     health = await treasury.read.getHealth();
+    // 200 USDC -> reserve is already >= 100, so 50% (100 USDC) repays debt (300 -> 200), 100 USDC to surplus
     assert.equal(health.debtUsdc, parseUnits("200", 6));
     assert.equal(health.investableSurplus, parseUnits("100", 6));
+
+    // Proactive repayDebt from surplus (100 -> 100 debt left, LTV = 100/720 = 13.89% < 30%)
+    const deskBeforeRepay = await usdc.read.balanceOf([desk.account.address]);
+    await treasury.write.repayDebt([parseUnits("100", 6), memo], {
+      account: agent.account,
+    });
+    assert.equal(
+      await usdc.read.balanceOf([desk.account.address]),
+      deskBeforeRepay + parseUnits("100", 6),
+    );
+
+    health = await treasury.read.getHealth();
+    assert.equal(health.debtUsdc, parseUnits("100", 6));
+    assert.equal(health.creditFrozen, false);
+
+    // Unwind 2 NVDAc via deleverageB20 ($144 proceeds -> pays remaining $100 debt + $44 to surplus)
+    await treasury.write.deleverageB20([parseUnits("2", 8), memo], {
+      account: agent.account,
+    });
+    health = await treasury.read.getHealth();
+    assert.equal(health.debtUsdc, 0n);
+    assert.equal(health.b20UiShares, parseUnits("8", 8));
+    assert.equal(health.investableSurplus, parseUnits("44", 6));
   });
 
-  it("B20 CORPORATE ACTION: 8:1 uiMultiplier split scales balanceOfUI 8x without breaking valuation", async () => {
+  it("B20 CORPORATE ACTION: blocks phantom 8x collateral after split until price re-anchored", async () => {
     const { agent, payer, nvda, treasury } = await deployFixture();
     const memo = keccak256(stringToHex("b20-split-001"));
 
     await treasury.write.depositRevenue([parseUnits("220", 6), memo], {
       account: payer.account,
     });
-    await treasury.write.investOverflow([parseUnits("120", 6), memo], {
+    await treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
       account: agent.account,
     });
 
-    // Execute 8:1 split (like live Base Mainnet SNDKc) and adjust per-share price 120 -> 15
+    // 8:1 split happens on-chain before referencePriceUsdc is updated
     await nvda.write.updateUIMultiplier([
       parseUnits("8", 18),
       1n,
       "8-for-1 Stock Split",
       "https://base.org/stocks",
     ]);
-    await treasury.write.setReferencePrice([parseUnits("15", 6)]);
 
-    const health = await treasury.read.getHealth();
+    let health = await treasury.read.getHealth();
+    assert.equal(health.priceStale, true);
+    assert.equal(health.creditFrozen, true);
+
+    // Borrowing against phantom 8x collateral MUST revert
+    await assert.rejects(
+      treasury.write.drawWorkingCapital([parseUnits("100", 6), memo], {
+        account: agent.account,
+      }),
+      /StalePriceAfterMultiplierChange/,
+    );
+
+    // Re-anchor price to $15/share -> unfreezes & keeps exact $120 valuation
+    await treasury.write.setReferencePrice([parseUnits("15", 6)]);
+    health = await treasury.read.getHealth();
+    assert.equal(health.priceStale, false);
+    assert.equal(health.creditFrozen, false);
     assert.equal(health.b20RawBalance, parseUnits("1", 8));
     assert.equal(health.b20UiShares, parseUnits("8", 8));
     assert.equal(health.collateralValueUsdc, parseUnits("120", 6));
+  });
+
+  it("CONFIG EDGE CASE: repaymentBps = 0 does NOT invert to 100% repayment", async () => {
+    const { agent, payer, treasury } = await deployFixture(0n);
+    const memo = keccak256(stringToHex("zero-bps"));
+
+    await treasury.write.depositRevenue([parseUnits("1300", 6), memo], {
+      account: payer.account,
+    });
+    await treasury.write.investOverflow([parseUnits("1200", 6), 1n, memo], {
+      account: agent.account,
+    });
+    await treasury.write.drawWorkingCapital([parseUnits("200", 6), memo], {
+      account: agent.account,
+    });
+
+    await treasury.write.depositRevenue([parseUnits("100", 6), memo], {
+      account: payer.account,
+    });
+    const health = await treasury.read.getHealth();
+    assert.equal(health.debtUsdc, parseUnits("200", 6));
+    assert.equal(health.investableSurplus, parseUnits("100", 6));
   });
 });

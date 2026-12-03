@@ -3,6 +3,7 @@ import type { Address } from "viem";
 export const BASE_MAINNET_RPC = "https://mainnet.base.org";
 export const BASE_SEPOLIA_RPC = "https://sepolia.base.org";
 export const BASE_SEPOLIA_USDC: Address = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+export const BASE_MAINNET_POLICY_REGISTRY: Address = "0x8453000000000000000000000000000000000002";
 
 export interface B20AssetMeta {
   ticker: string;

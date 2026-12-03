@@ -18,6 +18,7 @@ contract MockUSDC {
     event Approval(address indexed owner, address indexed spender, uint256 value);
 
     function mint(address to, uint256 amount) external {
+        require(to != address(0), "USDC: zero recipient");
         totalSupply += amount;
         balanceOf[to] += amount;
         emit Transfer(address(0), to, amount);

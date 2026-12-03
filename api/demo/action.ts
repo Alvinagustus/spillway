@@ -18,8 +18,11 @@ export interface DemoActionDeps {
   getBaseReferencePriceUsdc6?: () => Promise<bigint>;
 }
 
-function parseBoundedDemoUsdc(raw: string | undefined, fallback: string): bigint | null {
-  const input = (raw ?? fallback).trim();
+function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
+  if (raw !== undefined && typeof raw !== "string" && typeof raw !== "number") {
+    return null;
+  }
+  const input = (raw === undefined ? fallback : String(raw)).trim();
   if (!/^\d+(\.\d{1,6})?$/.test(input)) return null;
   const num = Number(input);
   if (!Number.isFinite(num) || num < 1 || num > 25) return null;
@@ -75,6 +78,9 @@ export async function executeDemoAction(
         { error: "DEMO_PAYER_PRIVATE_KEY is not configured for 1-click buyer" },
         { status: 503 },
       );
+    }
+    if (body.ticker !== undefined && typeof body.ticker !== "string") {
+      return Response.json({ error: "ticker must be a string" }, { status: 400 });
     }
     const ticker = body.ticker || "NVDAc";
     const intelUrl = new URL(`/api/intel/${encodeURIComponent(ticker)}`, request.url).toString();
@@ -185,6 +191,21 @@ export async function executeDemoAction(
 export async function POST(request: Request) {
   const startedAt = performance.now();
   let outcome = "success";
+
+  const blocked = enforceNonUsExecution(request);
+  if (blocked) {
+    metric("demo.action", 1, { outcome: "blocked_jurisdiction" });
+    return blocked;
+  }
+
+  const expectedToken = process.env.DEMO_ACTION_TOKEN?.trim();
+  if (expectedToken) {
+    const auth = request.headers.get("authorization") ?? "";
+    if (auth !== `Bearer ${expectedToken}`) {
+      metric("demo.action", 1, { outcome: "unauthorized" });
+      return Response.json({ error: "Unauthorized demo action" }, { status: 401 });
+    }
+  }
 
   try {
     const runtime = await loadSpillwayRuntime();

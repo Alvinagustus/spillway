@@ -11,7 +11,12 @@ export function extractTickerFromRequest(request: Request): string {
   const segments = url.pathname.split("/").filter(Boolean);
   const rawLast = segments[segments.length - 1];
   if (!rawLast) return "NVDAc";
-  const last = decodeURIComponent(rawLast);
+  let last = rawLast;
+  try {
+    last = decodeURIComponent(rawLast);
+  } catch {
+    return rawLast;
+  }
   if (last === "[ticker]" || last === "intel") {
     return "NVDAc";
   }

@@ -87,7 +87,7 @@ Every USDC entering `SpillwayTreasury` (via `depositRevenue` or x402 direct sett
 
 Probe the live x402 challenge from any terminal:
 ```bash
-curl -i https://<your-deployment>/api/intel/NVDAc
+curl -i https://spillway-base.vercel.app/api/intel/NVDAc
 # Returns HTTP 402 with base64 PAYMENT-REQUIRED header (scheme: "exact", network: "eip155:84532")
 ```
 
@@ -123,7 +123,7 @@ const cycle = await runtime.agent.settleAndRebalance("llm-analyst:cycle");
 ## Local Setup & Red-to-Green Verification (< 2 Minutes)
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Alvinagustus/spillway.git
 cd spillway
 npm install
 npm test       # hardhat compile + tsc --noEmit + 16 Red-to-Green tests + live Mainnet telemetry

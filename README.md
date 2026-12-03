@@ -98,8 +98,8 @@ curl -i https://<your-deployment>/api/intel/NVDAc
 ### Option A — Deterministic Autonomous Agent (Active in This Submission)
 `SpillwayAgentController` (`src/agent/controller.ts`) runs deterministically using its own EOA (`AGENT_PRIVATE_KEY`), appends ERC-8021 attribution (`ox/erc8021`) to every transaction, and enforces all financial bounds without relying on external LLM API keys or stochastic outputs during judging.
 
-### Option B — Plugging In an LLM Research Analyst (Gemini / Claude / OpenAI)
-Because `SpillwayTreasury.sol` enforces reserve protection, LTV limits, and corporate-action freezes **at the EVM layer**, any LLM can be wired in front of `SpillwayAgentController` to synthesize research briefs or select tickers without trusting the model with reserve funds:
+### Option B — Plugging In Any AI Agent Framework (Framework-Agnostic)
+Because `SpillwayTreasury.sol` enforces reserve protection, LTV limits, and corporate-action freezes **at the EVM layer**, Spillway is completely framework-agnostic—you are not tied to any single AI SDK. Any strategist (**Coinbase AgentKit**, direct provider SDKs like `@google/genai` / `openai` / `@anthropic-ai/sdk`, **LangGraph**, **ElizaOS**, **CrewAI**, **Vercel AI SDK**, or a custom Node/Python agent) can be wired in front of `SpillwayAgentController` without trusting the model with reserve funds (minimal example below):
 
 ```ts
 import { generateText } from "ai";

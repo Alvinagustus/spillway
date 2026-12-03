@@ -440,10 +440,11 @@ export function App() {
                 <span className="num">+</span>
               </summary>
               <p className="faq-answer">
-                Yes. The deterministic controller keeps hackathon runs reproducible, while{" "}
-                <code>SpillwayTreasury.sol</code> enforces hard reserve, LTV, and pause guardrails
-                onchain so an LLM strategist plugged in via Vercel AI SDK cannot violate treasury
-                invariants.
+                Yes — and Spillway is completely framework-agnostic. The deterministic controller
+                keeps hackathon runs reproducible, while you can plug in any AI strategist (Coinbase
+                AgentKit, Gemini/OpenAI/Anthropic SDKs, LangGraph, ElizaOS, Vercel AI SDK, or a
+                custom Node/Python agent) and <code>SpillwayTreasury.sol</code> enforces hard
+                reserve, LTV, and pause invariants onchain.
               </p>
             </details>
           </div>

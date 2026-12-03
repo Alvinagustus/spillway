@@ -297,13 +297,28 @@ export class SpillwayAgentController {
     if (health.operatingReserveRaw >= requiredReserveUsdc || health.creditFrozen) {
       return null;
     }
+    if (health.collateralValueUsdcRaw === 0n) {
+      return null;
+    }
+    // Strictly below maxLtvBps under contract's ceilDiv(debt * BPS, colVal) < maxLtvBps
+    const safeMaxDebt =
+      (health.collateralValueUsdcRaw * (BigInt(health.maxLtvBps) - 1n)) / BPS;
+    if (safeMaxDebt <= health.debtUsdcRaw) {
+      return null;
+    }
+    const headroom = safeMaxDebt - health.debtUsdcRaw;
     const deficit = requiredReserveUsdc - health.operatingReserveRaw;
+    const borrowAmount = deficit < headroom ? deficit : headroom;
+    if (borrowAmount === 0n) {
+      return null;
+    }
+
     const memo = keccak256(stringToHex(memoLabel));
-    const txHash = await this.sendAttributed("drawWorkingCapital", [deficit, memo]);
+    const txHash = await this.sendAttributed("drawWorkingCapital", [borrowAmount, memo]);
     return {
       action: "draw_working_capital",
       txHash,
-      amount: `${formatUnits(deficit, 6)} USDC`,
+      amount: `${formatUnits(borrowAmount, 6)} USDC`,
       memo,
     };
   }

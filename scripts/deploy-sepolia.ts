@@ -46,7 +46,10 @@ async function main() {
   const usdc = await viem.deployContract("MockUSDC");
   const registry = await viem.deployContract("PolicyRegistryMock");
   const createTx = await registry.write.createPolicy([policyId]);
-  await publicClient.waitForTransactionReceipt({ hash: createTx });
+  const createReceipt = await publicClient.waitForTransactionReceipt({ hash: createTx });
+  if (createReceipt.status !== "success") {
+    throw new Error(`PolicyRegistry.createPolicy reverted: ${createTx}`);
+  }
 
   const b20 = await viem.deployContract("B20SpecToken", [
     "NVIDIA Tokenized Stock",

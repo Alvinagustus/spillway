@@ -31,7 +31,7 @@ async function resolveBasePriceUsdc6(deps?: DemoActionDeps): Promise<bigint> {
     return deps.getBaseReferencePriceUsdc6();
   }
   const envPrice = process.env.BASE_REFERENCE_PRICE_USDC?.trim();
-  if (envPrice && /^\d+$/.test(envPrice)) {
+  if (envPrice && /^\d+$/.test(envPrice) && BigInt(envPrice) > 0n) {
     return BigInt(envPrice);
   }
   const live = await fetchTickerTelemetry("NVDAc");
@@ -54,11 +54,19 @@ export async function executeDemoAction(
     }
   }
 
-  const body = (await request.json()) as {
+  let body: {
     action?: DemoActionType;
     ticker?: string;
     amountUsdc?: string;
   };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return Response.json({ error: "Invalid JSON request body" }, { status: 400 });
+  }
+  if (!body || typeof body !== "object") {
+    return Response.json({ error: "Request body must be a JSON object" }, { status: 400 });
+  }
   const action = body.action;
 
   if (action === "buy_intel_x402") {
@@ -101,11 +109,22 @@ export async function executeDemoAction(
   }
 
   if (action === "draw_working_capital") {
-    const targetFloor = (await runtime.agent.readHealth()).operatingReserveFloorRaw;
+    const healthBefore = await runtime.agent.readHealth();
     const record = await runtime.agent.ensureWorkingCapital(
-      targetFloor,
+      healthBefore.operatingReserveFloorRaw,
       `demo:wc:${Date.now()}`,
     );
+    if (!record) {
+      return Response.json(
+        {
+          error:
+            "Working capital unavailable: either operating reserve already meets floor or B20 collateral LTV headroom is exhausted.",
+          health: serializeHealth(healthBefore),
+          complianceNotice: NON_US_DISCLOSURE,
+        },
+        { status: 409 },
+      );
+    }
     return Response.json({
       action,
       record,

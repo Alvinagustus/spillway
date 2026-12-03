@@ -127,6 +127,10 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       "SNDKc",
     );
     assert.equal(
+      extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/%5Bticker%5D")),
+      "NVDAc",
+    );
+    assert.equal(
       extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/TSLAc")),
       "TSLAc",
     );
@@ -134,6 +138,82 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/")),
       "NVDAc",
     );
+  });
+
+  it("executeDemoAction handles malformed JSON (400), DEMO_ACTION_TOKEN (401), and draw_working_capital headroom/409", async () => {
+    const runtime = await createMockRuntime();
+    const deps = { getBaseReferencePriceUsdc6: async () => BASE_PRICE };
+
+    // Malformed JSON -> 400
+    const badJson = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: "{bad",
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(badJson.status, 400);
+
+    // Optional DEMO_ACTION_TOKEN -> 401 when missing
+    process.env.DEMO_ACTION_TOKEN = "secret-demo-token";
+    try {
+      const unauth = await executeDemoAction(
+        new Request("https://app.vercel.app/api/demo/action", {
+          method: "POST",
+          body: JSON.stringify({ action: "simulate_illegal_reserve_spend" }),
+        }),
+        runtime,
+        deps,
+      );
+      assert.equal(unauth.status, 401);
+    } finally {
+      delete process.env.DEMO_ACTION_TOKEN;
+    }
+
+    // With 0 B20 collateral, draw_working_capital returns clean 409 (not 500!)
+    const noCollateral = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "draw_working_capital" }),
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(noCollateral.status, 409);
+
+    // Deposit 50 + 25 = 75 -> 50 reserve + 25 overflow buys B20 ($24.99 collateral -> max ~7.49 borrow)
+    for (let i = 0; i < 3; i++) {
+      await executeDemoAction(
+        new Request("https://app.vercel.app/api/demo/action", {
+          method: "POST",
+          body: JSON.stringify({ action: "buy_intel_x402", ticker: "NVDAc" }),
+        }),
+        runtime,
+        deps,
+      );
+    }
+    // Spend 10 USDC operating cost (deficit = 10 > 7.49 headroom) -> ensureWorkingCapital clamps cleanly to headroom!
+    await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "spend_operating_cost", amountUsdc: "10" }),
+      }),
+      runtime,
+      deps,
+    );
+    const clampedDraw = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "draw_working_capital" }),
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(clampedDraw.status, 200);
+    const clampedBody = await clampedDraw.json();
+    assert.ok(Number(clampedBody.health.debtUsdc) > 0);
+    assert.ok(clampedBody.health.currentLtvBps < 3000);
   });
 
   it("executeDemoAction serializes all actions without BigInt errors, enforces bounds, and is idempotent on crash/restore", async () => {

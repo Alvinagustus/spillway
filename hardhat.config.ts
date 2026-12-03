@@ -2,6 +2,8 @@ import { defineConfig } from "hardhat/config";
 import hardhatViem from "@nomicfoundation/hardhat-viem";
 import hardhatNodeTestRunner from "@nomicfoundation/hardhat-node-test-runner";
 
+const deployerKey = process.env.DEPLOYER_PRIVATE_KEY?.trim();
+
 export default defineConfig({
   plugins: [hardhatViem, hardhatNodeTestRunner],
   solidity: {
@@ -16,8 +18,9 @@ export default defineConfig({
   networks: {
     baseSepolia: {
       type: "http",
-      url: "https://sepolia.base.org",
+      url: process.env.BASE_SEPOLIA_RPC_URL?.trim() || "https://sepolia.base.org",
       chainId: 84532,
+      accounts: deployerKey ? [deployerKey] : [],
     },
   },
 });

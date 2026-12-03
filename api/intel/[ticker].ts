@@ -9,11 +9,13 @@ export function extractTickerFromRequest(request: Request): string {
   if (queryTicker) return queryTicker;
 
   const segments = url.pathname.split("/").filter(Boolean);
-  const last = segments[segments.length - 1];
-  if (!last || last === "[ticker]" || last === "intel") {
+  const rawLast = segments[segments.length - 1];
+  if (!rawLast) return "NVDAc";
+  const last = decodeURIComponent(rawLast);
+  if (last === "[ticker]" || last === "intel") {
     return "NVDAc";
   }
-  return decodeURIComponent(last);
+  return last;
 }
 
 export async function GET(request: Request) {

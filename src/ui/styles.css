@@ -1,7 +1,7 @@
 :root {
-  --night: #0b1120;
-  --night-elevated: #111a2e;
-  --night-edge: #1f2b45;
+  --night: #0d1014;
+  --night-elevated: #141920;
+  --night-edge: #242b36;
   --on-night: #ffffff;
   --on-night-muted: #9aa6be;
 
@@ -13,7 +13,7 @@
 
   --action: #0052ff;
   --action-hover: #0041cc;
-  --copper: #c49a6c;
+  --step-accent: #0052ff;
 
   --up: #0f7b4b;
   --up-bg: #eaf7f0;
@@ -23,9 +23,9 @@
   --down-bg: #fef0ee;
 
   --raised: 0 24px 54px -16px rgba(3, 8, 20, 0.55), 0 4px 12px -2px rgba(3, 8, 20, 0.25);
-  --display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
-  --sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --nav-h: 68px;
 }
 
@@ -286,21 +286,46 @@ pre {
   height: auto;
 }
 
-/* Full-bleed Bottom Ticker Tape */
+/* Full-bleed Bottom Ticker Tape (Animated Marquee) */
 .ticker-tape {
   background: var(--surface);
   color: var(--ink);
   border-top: 1px solid var(--edge);
   border-bottom: 1px solid var(--edge);
-  overflow-x: auto;
+  overflow: hidden;
   white-space: nowrap;
 }
 
-.ticker-tape-inner {
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: tickerScroll 38s linear infinite;
+}
+
+.ticker-tape:hover .ticker-track {
+  animation-play-state: paused;
+}
+
+@keyframes tickerScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track {
+    animation: none;
+  }
+}
+
+.ticker-group {
   display: flex;
   align-items: center;
-  gap: 28px;
-  padding: 13px 0;
+  gap: 32px;
+  padding: 13px 16px;
   font-size: 13px;
 }
 
@@ -388,7 +413,7 @@ pre {
   font-family: var(--mono);
   font-size: 13px;
   font-weight: 600;
-  color: var(--copper);
+  color: var(--step-accent);
   margin-bottom: 10px;
 }
 

@@ -205,26 +205,44 @@ export function App() {
           <SpillwayHeroVisual health={treasury?.health} builderCode={treasury?.builderCode} />
         </div>
 
-        {/* Full-Bleed Live B20 Ticker Tape */}
+        {/* Full-Bleed Live B20 Ticker Tape (Infinite Marquee) */}
         <div className="ticker-tape" aria-label="Live Base Mainnet B20 prices">
-          <div className="wrap ticker-tape-inner num">
-            <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
-            {assets.length > 0 ? (
-              assets.map((a) => (
-                <span key={a.ticker} className="ticker-item">
-                  <strong>{a.ticker}</strong>
-                  <span>${a.impliedSharePriceUsd}</span>
-                  {a.corporateActionDetected && (
-                    <span className="ticker-split">
-                      {Number(a.multiplierFormatted).toFixed(2)}x
-                    </span>
-                  )}
-                </span>
-              ))
-            ) : (
+          {assets.length > 0 ? (
+            <div className="ticker-track num">
+              <div className="ticker-group">
+                <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
+                {assets.map((a) => (
+                  <span key={`t1-${a.ticker}`} className="ticker-item">
+                    <strong>{a.ticker}</strong>
+                    <span>${a.impliedSharePriceUsd}</span>
+                    {a.corporateActionDetected && (
+                      <span className="ticker-split">
+                        {Number(a.multiplierFormatted).toFixed(2)}x
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+              <div className="ticker-group" aria-hidden="true">
+                <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
+                {assets.map((a) => (
+                  <span key={`t2-${a.ticker}`} className="ticker-item">
+                    <strong>{a.ticker}</strong>
+                    <span>${a.impliedSharePriceUsd}</span>
+                    {a.corporateActionDetected && (
+                      <span className="ticker-split">
+                        {Number(a.multiplierFormatted).toFixed(2)}x
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="ticker-group num">
               <span style={{ color: "var(--muted)" }}>Loading 10 Base Mainnet B20 feeds…</span>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </header>
 

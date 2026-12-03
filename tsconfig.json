@@ -10,5 +10,12 @@
     "resolveJsonModule": true,
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "hardhat.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "api/**/*.ts",
+    "scripts/**/*.ts",
+    "test/**/*.ts",
+    "hardhat.config.ts",
+    "artifacts/**/*.d.ts"
+  ]
 }

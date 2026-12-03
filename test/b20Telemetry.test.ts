@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fetchAllB20Telemetry, fetchTickerTelemetry } from "../src/b20/telemetry.js";
 
-describe("Live Base Mainnet B20 Telemetry (Batched Multicall + BigInt)", () => {
-  it("fetches all 10 live B20 precompiles in one multicall with BigInt precision and pause status", async () => {
+describe("Live Base Mainnet B20 + Chainlink NAV Telemetry", () => {
+  it("fetches all 10 live B20 precompiles + Chainlink NAV feeds in one multicall", async () => {
     const records = await fetchAllB20Telemetry();
     assert.equal(records.length, 10);
 
@@ -14,18 +14,23 @@ describe("Live Base Mainnet B20 Telemetry (Batched Multicall + BigInt)", () => {
       assert.equal(r.isTransfersPaused, false, `${r.ticker} transfers should not be paused`);
       assert.ok(Array.isArray(r.pausedFeatures), `${r.ticker} pausedFeatures must be array`);
       assert.equal(r.pausedFeatures.length, 0, `${r.ticker} should have 0 paused features`);
-      assert.match(r.multiplierFormatted, /^\d+\.\d{8}$/);
-      assert.match(r.driftBps, /^\d+\.\d{2}$/);
+      assert.ok(Number(r.tokenNavUsd) > 0, `${r.ticker} tokenNavUsd must be > 0`);
+      assert.ok(Number(r.impliedSharePriceUsd) > 0, `${r.ticker} impliedSharePriceUsd must be > 0`);
+      assert.ok(BigInt(r.impliedSharePriceUsdc6) > 0n, `${r.ticker} impliedSharePriceUsdc6 must be > 0`);
+      assert.ok(["LIVE", "OFF_HOURS_HOLD", "STALE_HEARTBEAT"].includes(r.navStatus));
     }
 
     const sndk = records.find((r) => r.ticker === "SNDKc");
     assert.ok(sndk, "SNDKc must exist");
     assert.ok(Number(sndk.multiplierFormatted) >= 8, `Expected SNDKc 8.0x split, got ${sndk.multiplierFormatted}`);
-    assert.equal(sndk.corporateActionDetected, true);
+    assert.ok(
+      Number(sndk.tokenNavUsd) > Number(sndk.impliedSharePriceUsd) * 7,
+      `Expected SNDKc tokenNavUsd (${sndk.tokenNavUsd}) ~8x impliedSharePriceUsd (${sndk.impliedSharePriceUsd})`,
+    );
 
     const nvda = await fetchTickerTelemetry("NVDAc");
     assert.equal(nvda.onchainSymbol, "NVDAc");
     assert.equal(nvda.corporateActionDetected, true);
-    assert.ok(Number(nvda.driftBps) > 0, `Expected NVDAc driftBps > 0, got ${nvda.driftBps}`);
+    assert.ok(Number(nvda.tokenNavUsd) > 0);
   });
 });

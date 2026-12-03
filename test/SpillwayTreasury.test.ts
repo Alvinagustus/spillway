@@ -216,6 +216,7 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal((await treasury.read.getHealth()).creditFrozen, false);
 
     await nvda.write.setFeaturePaused([0, true]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, true);
     await assert.rejects(
       treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
         account: agent.account,
@@ -267,16 +268,27 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     let health = await treasury.read.getHealth();
     assert.equal(health.creditFrozen, true);
 
-    // InvestOverflow is also blocked while creditFrozen is true
+    // InvestOverflow is blocked while creditFrozen is true
     await treasury.write.depositRevenue([parseUnits("200", 6), memo], {
       account: payer.account,
     });
+    // 200 USDC -> 100 USDC to debt (debt=200 -> LTV=27.78% < 30%), 100 USDC to surplus; test CreditFrozen right before repayment:
+    // Re-trigger freeze with another -50% drop ($72 -> $36 -> $360 collateral -> LTV=55.56%)
+    await treasury.write.setReferencePrice([parseUnits("36", 6)]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, true);
+    await assert.rejects(
+      treasury.write.investOverflow([parseUnits("50", 6), 1n, memo], {
+        account: agent.account,
+      }),
+      /CreditFrozen/,
+    );
+    // Restore to $72/share for debt recovery steps
+    await treasury.write.setReferencePrice([parseUnits("72", 6)]);
+
     health = await treasury.read.getHealth();
-    // 200 USDC -> reserve is already >= 100, so 50% (100 USDC) repays debt (300 -> 200), 100 USDC to surplus
     assert.equal(health.debtUsdc, parseUnits("200", 6));
     assert.equal(health.investableSurplus, parseUnits("100", 6));
 
-    // Proactive repayDebt clamps oversized amount (999999 USDC) to actual remaining debt (200 -> 100? wait: let's test clamp on 100 debt with 150 surplus? Here surplus is 100, debt is 200, so let's repay 100 first, then test clamp after adding surplus)
     const deskBeforeRepay = await usdc.read.balanceOf([desk.account.address]);
     await treasury.write.repayDebt([parseUnits("100", 6), memo], {
       account: agent.account,
@@ -290,7 +302,6 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal(health.debtUsdc, parseUnits("100", 6));
     assert.equal(health.creditFrozen, false);
 
-    // Deposit 300 USDC -> 50% (150? clamped to 100) repays remaining debt? Let's test repayDebt clamp directly with 0 repaymentBps? No, deleverageB20 already tests debt=0. Let's test repayDebt clamp cleanly in a dedicated check!
     // Unwind 2 NVDAc via deleverageB20 ($144 proceeds -> pays remaining $100 debt + $44 to surplus)
     await treasury.write.deleverageB20([parseUnits("2", 8), memo], {
       account: agent.account,

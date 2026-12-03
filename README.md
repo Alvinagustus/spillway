@@ -175,3 +175,10 @@ npm run deploy:sepolia
 * **Leverage, Deleveraging & Liquidity Risk:** Drawing working capital against B20 collateral introduces debt and forced deleveraging risk if collateral prices drop (`creditFrozen` triggers at `>= 30%` LTV). Unwinding B20 positions depends on counterparty (`liquidityDesk` or DEX) liquidity and unpaused B20 transfers.
 * **Key Management & Operational Risk:** Autonomous execution requires hot EOA keys (`AGENT_PRIVATE_KEY`, `FACILITATOR_PRIVATE_KEY`) in server environment variables; production deployments should use KMS/HSM signing, separate EOAs, and multisig ownership.
 * **Regulatory, Non-US & No-Endorsement Disclaimer:** Informational and educational software only; not financial, investment, legal, or tax advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer **zero shareholder voting rights** or direct equity rights in any underlying public company. US-originated execution requests are blocked (`HTTP 451`). Spillway is an independent open-source submission with no affiliation with or endorsement by Base, Coinbase, any tokenized-asset issuer, or any referenced public company.
+
+
+---
+
+## License
+
+MIT License — see [LICENSE](./LICENSE) for details.

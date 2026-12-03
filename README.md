@@ -2,7 +2,7 @@
 
 **x402 revenue fills the operating reserve first. Only the overflow buys B20 tokenized stocks on Base.**
 
-Spillway is an onchain treasury, working-capital rail, and paid B20 intelligence service built for **Base Builder Quest — Stocks Maxxing Season** (**Track 2: Agentic Stock Finance**, covering **2.1 Agents that earn their stock treasury** and **2.3 Stock-backed working capital for agents**).
+Spillway is an onchain treasury, working-capital rail, and paid B20 intelligence service built for **Base Builder Quest — Stocks Maxxing Season** (**Track: Agentic Stock Finance**).
 
 ---
 

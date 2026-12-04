@@ -457,17 +457,47 @@ export function App() {
                   and bounded onchain by <code>SpillwayTreasury.sol</code>.
                 </p>
                 <div className="field-label" style={{ marginTop: 12 }}>
-                  Verified Live Output (npm run demo:ai vs. Base Mainnet B20)
+                  Verified Onchain AI Execution ($0.10 x402 → TSLAc on Base Sepolia)
                 </div>
-                <pre className="ticket-code" style={{ maxHeight: 220 }}>{`{
+                <pre className="ticket-code" style={{ maxHeight: 240 }}>{`{
   "mode": "llm-clamped-v2",
   "regime": "AGGRESSIVE_ACCUMULATE",
-  "selectedTicker": "NVDAc",
+  "selectedTicker": "TSLAc",
   "allocationBps": 10000,
-  "plannedSpendUsdc": "100",
-  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest candidate score (98) with LIVE NAV and a recent 342s age. SNDKc is also LIVE (94), while TSLAc is OFF_HOURS_HOLD.",
-  "llmClamped": false
+  "plannedSpendUsdc": "0.100001",
+  "rationale": "LLM advisor selected TSLAc @ 100% (AGGRESSIVE_ACCUMULATE): TSLAc has a near-top score (97), LIVE NAV, and no corporate action risk, making it the cleanest deployment of the small surplus despite NVDAc's marginally higher score.",
+  "llmClamped": false,
+  "erc8021BuilderCode": "bc_p16u0hwo"
 }`}</pre>
+                <p style={{ marginTop: 8, marginBottom: 0, fontSize: 13 }}>
+                  Onchain BaseScan Proofs:{" "}
+                  <a
+                    className="link-blue"
+                    href="https://sepolia.basescan.org/tx/0xa1c2dafbbf6088d25e33e0efda4be419f6289a7f296e1869ae2cecd20edc82d4"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    x402 Settlement (0xa1c2…82d4) ↗
+                  </a>{" "}
+                  ·{" "}
+                  <a
+                    className="link-blue"
+                    href="https://sepolia.basescan.org/tx/0x6a79ddbb064288cb33e20d89e09068e077607ddcaba5f42f2955cade81d9db44"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    syncRevenue (0x6a79…db44) ↗
+                  </a>{" "}
+                  ·{" "}
+                  <a
+                    className="link-blue"
+                    href="https://sepolia.basescan.org/tx/0xf79e3127866c2417ffde4bf30c987d015496d38db691191e0058833ab1722695"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    investOverflow TSLAc (0xf79e…2695) ↗
+                  </a>
+                </p>
               </div>
             </details>
           </div>

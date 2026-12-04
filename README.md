@@ -41,6 +41,7 @@ All v2 contracts are deployed and verified end-to-end on **Base Sepolia (Chain I
 1. **Negative Proof (`operatingReserve = 0 < 10 USDC floor`):** Simulating `investOverflow(5 USDC)` reverts onchain with `ReserveFloorProtected(5000000, 0)`.
 2. **x402 Revenue Fill #1 & #2 (`10 USDC` total):** EIP-3009 settlements [`0x6c111d23...ade070`](https://sepolia.basescan.org/tx/0x6c111d23e6f0c81d93f26662cfeac9a0e03dbe9aedfcc2549bbe855a2bade070) → `syncUnallocatedRevenue` [`0x92ea5243...f1ad55`](https://sepolia.basescan.org/tx/0x92ea524320d113238730772c1ac0ac435294770decc569ceb6c085140bf1ad55) and [`0x8679e927...b79db8`](https://sepolia.basescan.org/tx/0x8679e927bad46ec809bc533ac8efba155ca1f2332c4dcc7b6d92cd9842b79db8) → `syncUnallocatedRevenue` [`0xb829e5e3...3ca20e`](https://sepolia.basescan.org/tx/0xb829e5e307d27300f346f3a24c9bc64158de8818d0f92262e9d5bf48d33ca20e) fill `operatingReserve` to `10 USDC` with ERC-8021 `bc_p16u0hwo` decoded from calldata and verified EIP-191 signed intel attestations.
 3. **x402 Multi-Asset Rotation & Overflow Purchase (`5 USDC`):** EIP-3009 settlement [`0x4f714493...574de`](https://sepolia.basescan.org/tx/0x4f714493c530bdb0658f414424e3c1a040f3fded0599f38a6af6d6c8083574de) → `syncUnallocatedRevenue` [`0xf9474027...5fdf2a`](https://sepolia.basescan.org/tx/0xf9474027b9157a42d5d0c329c2f7b7dbfbeea8d6847b5b891e67800f905fdf2a) → multi-asset strategist scores all 10 live Base Mainnet B20s, rotates away from `OFF_HOURS_HOLD` `NVDAc` (`82/100`) into `LIVE` `SNDKc` (`94/100`, `8.00x` split multiplier), and executes `investOverflowAsset` [`0x90a6bfb2...a88abf`](https://sepolia.basescan.org/tx/0x90a6bfb2865f7ef4de79c73757053a9d2d848c58d731fe588ceee62bf1a88abf) via `RfqLiquidityVenue` acquiring **`0.04723704 SNDKc` UI shares** (`0.00590463` raw, `$4.992504` collateral after 15 bps venue spread) while keeping `10 USDC` locked in `operatingReserve`.
+4. **x402 `$0.10` Micropayment + Live AI LLM Strategist (`llm-clamped-v2` → `TSLAc`):** EIP-3009 `$0.10 USDC` settlement [`0xa1c2dafb...dc82d4`](https://sepolia.basescan.org/tx/0xa1c2dafbbf6088d25e33e0efda4be419f6289a7f296e1869ae2cecd20edc82d4) (EIP-191 attestation verified) → `syncUnallocatedRevenue` [`0x6a79ddbb...d9db44`](https://sepolia.basescan.org/tx/0x6a79ddbb064288cb33e20d89e09068e077607ddcaba5f42f2955cade81d9db44) → live AI advisor selects `TSLAc` (`LIVE`, score `97/100`, zero corporate-action drift) → `investOverflowAsset` [`0xf79e3127...722695`](https://sepolia.basescan.org/tx/0xf79e3127866c2417ffde4bf30c987d015496d38db691191e0058833ab1722695) acquires **`0.00023629 TSLAc` UI shares** (`$0.099850` collateral) with ERC-8021 `bc_p16u0hwo` decoded from calldata.
 
 ---
 
@@ -119,19 +120,19 @@ STRATEGIST_LLM_MODEL=gpt-4o-mini \
 npm run demo:ai
 ```
 
-Verified live output from `npm run demo:ai` against live Base Mainnet B20 + Chainlink NAV feeds:
+Verified live onchain execution (`llm-clamped-v2` choosing `TSLAc` from a `$0.10 USDC` x402 payment — BaseScan: [x402 settlement `0xa1c2dafb...82d4`](https://sepolia.basescan.org/tx/0xa1c2dafbbf6088d25e33e0efda4be419f6289a7f296e1869ae2cecd20edc82d4) → [`investOverflowAsset` `0xf79e3127...2695`](https://sepolia.basescan.org/tx/0xf79e3127866c2417ffde4bf30c987d015496d38db691191e0058833ab1722695)):
 
 ```json
 {
   "mode": "llm-clamped-v2",
   "regime": "AGGRESSIVE_ACCUMULATE",
-  "selectedTicker": "NVDAc",
-  "preferredMainnetTicker": "NVDAc",
+  "selectedTicker": "TSLAc",
   "allocationBps": 10000,
-  "plannedSpendUsdc": "100",
-  "retainedBufferUsdc": "0",
-  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest candidate score (98) with LIVE NAV and a recent 342s age. SNDKc is also LIVE but scores lower at 94, while TSLAc is OFF_HOURS_HOLD and stale at 11238s.",
-  "llmClamped": false
+  "plannedSpendUsdc": "0.100001",
+  "rationale": "LLM advisor selected TSLAc @ 100% (AGGRESSIVE_ACCUMULATE): TSLAc has a near-top score (97), LIVE NAV, and no corporate action risk, making it the cleanest deployment of the small surplus despite NVDAc's marginally higher score.",
+  "llmClamped": false,
+  "investTx": "0xf79e3127866c2417ffde4bf30c987d015496d38db691191e0058833ab1722695",
+  "erc8021BuilderCode": "bc_p16u0hwo"
 }
 ```
 

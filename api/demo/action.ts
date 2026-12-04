@@ -22,7 +22,10 @@ export interface DemoActionDeps {
   getBaseOracleAnswer8?: (symbol: string) => Promise<bigint>;
 }
 
-const CHAINLINK_MOCK_ABI = parseAbi(["function updateAnswer(int256 newAnswer) external"]);
+const CHAINLINK_MOCK_ABI = parseAbi([
+  "function updateAnswer(int256 newAnswer) external",
+  "function latestRoundData() external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
+]);
 const MOCK_USDC_ABI = parseAbi([
   "function balanceOf(address account) external view returns (uint256)",
   "function mint(address to, uint256 amount) external",
@@ -162,9 +165,26 @@ function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
   return parseUnits(input, 6);
 }
 
+async function readCurrentOracleAnswer8(
+  runtime: SpillwayRuntime,
+  oracleAddress: Address,
+): Promise<bigint> {
+  try {
+    const [, answer] = await runtime.publicClient.readContract({
+      address: oracleAddress,
+      abi: CHAINLINK_MOCK_ABI,
+      functionName: "latestRoundData",
+    });
+    return answer > 0n ? answer : 0n;
+  } catch {
+    return 0n;
+  }
+}
+
 async function resolveBaseOracleAnswer8(
+  runtime: SpillwayRuntime,
   symbol: string,
-  fallbackImpliedUsdc6: bigint,
+  oracleAddress: Address,
   deps?: DemoActionDeps,
 ): Promise<bigint> {
   if (deps?.getBaseOracleAnswer8) {
@@ -175,15 +195,17 @@ async function resolveBaseOracleAnswer8(
     const parsed = parseUnits(live.tokenNavUsd, 8);
     if (parsed > 0n) return parsed;
   } catch {
-    // Fall back to onchain asset price or NVDAc env reference price
+    // Fall back to existing raw onchain oracle answer (preserves split-adjusted raw NAV for SNDKc 8x)
   }
+  const existingRaw = await readCurrentOracleAnswer8(runtime, oracleAddress);
+  if (existingRaw > 0n) return existingRaw;
   if (symbol.toUpperCase() === "NVDAC") {
     const envPrice = process.env.BASE_REFERENCE_PRICE_USDC?.trim();
     if (envPrice && /^\d+$/.test(envPrice) && BigInt(envPrice) > 0n) {
       return BigInt(envPrice) * 100n;
     }
   }
-  return fallbackImpliedUsdc6 > 0n ? fallbackImpliedUsdc6 * 100n : parseUnits("150", 8);
+  return parseUnits("150", 8);
 }
 
 export async function executeDemoAction(
@@ -294,7 +316,10 @@ export async function executeDemoAction(
         { status: 400 },
       );
     }
-    const proof = await runtime.agent.simulateIllegalReserveSpend(amount);
+    const health = await runtime.agent.readHealth();
+    const targetAmount =
+      amount > health.investableSurplusRaw ? amount : health.investableSurplusRaw + 1_000_000n;
+    const proof = await runtime.agent.simulateIllegalReserveSpend(targetAmount);
     return Response.json({
       action,
       proof,
@@ -319,26 +344,26 @@ export async function executeDemoAction(
     let lastTxHash: `0x${string}` | null = null;
     for (const pos of portfolio) {
       const baseAnswer8 = await resolveBaseOracleAnswer8(
+        runtime,
         pos.symbol,
-        pos.impliedSharePriceUsdcRaw,
+        pos.oracle,
         deps,
       );
       // Idempotent target: never compounds on repeated clicks
       const nextAnswer8 =
         action === "crash_collateral_price" ? (baseAnswer8 * 60n) / 100n : baseAnswer8;
 
-      // Skip redundant restore write if oracle was updated <60s ago and is already within 1% of base NAV
+      // Skip redundant restore write if raw oracle answer was updated <60s ago and is already within 1% of base NAV
       if (action !== "crash_collateral_price" && !deps?.getBaseOracleAnswer8) {
         const ageSec = Math.max(0, nowSec - pos.oracleUpdatedAt);
-        const currentImplied = pos.impliedSharePriceUsdcRaw;
-        if (ageSec < 60 && currentImplied > 0n) {
-          const approxCurrent8 = currentImplied * 100n;
-          const diff =
-            approxCurrent8 > baseAnswer8
-              ? approxCurrent8 - baseAnswer8
-              : baseAnswer8 - approxCurrent8;
-          if (diff * 100n <= baseAnswer8 && pos.symbol.toUpperCase() !== "SNDKC") {
-            continue;
+        if (ageSec < 60) {
+          const currentRaw8 = await readCurrentOracleAnswer8(runtime, pos.oracle);
+          if (currentRaw8 > 0n) {
+            const diff =
+              currentRaw8 > baseAnswer8 ? currentRaw8 - baseAnswer8 : baseAnswer8 - currentRaw8;
+            if (diff * 100n <= baseAnswer8) {
+              continue;
+            }
           }
         }
       }

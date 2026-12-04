@@ -296,13 +296,21 @@ export class SpillwayAgentController {
 
     if (usdcBal > accounted) {
       const unallocated = usdcBal - accounted;
-      const txHash = await this.sendAttributed("syncUnallocatedRevenue", [memo]);
-      actions.push({
-        action: "sync_revenue",
-        txHash,
-        amount: `${formatUnits(unallocated, 6)} USDC`,
-        memo,
-      });
+      try {
+        const txHash = await this.sendAttributed("syncUnallocatedRevenue", [memo]);
+        actions.push({
+          action: "sync_revenue",
+          txHash,
+          amount: `${formatUnits(unallocated, 6)} USDC`,
+          memo,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // Concurrent settlement may have already synced unallocated USDC; continue to rebalance cleanly
+        if (!msg.includes("ZeroAmount") && !msg.includes("0x2c5211c6")) {
+          throw err;
+        }
+      }
     }
 
     let current = await this.readHealth();

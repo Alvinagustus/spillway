@@ -540,6 +540,7 @@ export function computeIntelAttestationHash(fields: {
   tokenNavUsd: string;
   multiplierWad: string;
   navUpdatedAt: string;
+  minRawOut100Usdc50BpsSlippage: string;
   recommendedAction: DecisionAction;
   recommendedAllocationBps: number;
   issuedAt: string;
@@ -554,6 +555,7 @@ export function computeIntelAttestationHash(fields: {
     fields.tokenNavUsd,
     fields.multiplierWad,
     fields.navUpdatedAt,
+    fields.minRawOut100Usdc50BpsSlippage,
     fields.recommendedAction,
     fields.recommendedAllocationBps,
     fields.issuedAt,
@@ -566,7 +568,10 @@ export async function verifyIntelAttestation(
   intelBody: {
     ticker: string;
     telemetry: { tokenNavUsd: string; multiplierWad: string; navUpdatedAt: string };
-    executionParams: { recommendedAllocationBps: number };
+    executionParams: {
+      recommendedAllocationBps: number;
+      minRawOut100Usdc50BpsSlippage: string;
+    };
     decisionIntelligence: { recommendedAction: DecisionAction };
     attestation: IntelAttestation;
   },
@@ -587,6 +592,7 @@ export async function verifyIntelAttestation(
     tokenNavUsd: intelBody.telemetry.tokenNavUsd,
     multiplierWad: intelBody.telemetry.multiplierWad,
     navUpdatedAt: intelBody.telemetry.navUpdatedAt,
+    minRawOut100Usdc50BpsSlippage: intelBody.executionParams.minRawOut100Usdc50BpsSlippage,
     recommendedAction: intelBody.decisionIntelligence.recommendedAction,
     recommendedAllocationBps: intelBody.executionParams.recommendedAllocationBps,
     issuedAt: intelBody.attestation.issuedAt,
@@ -771,6 +777,7 @@ export async function handlePaidIntelRequest(
       tokenNavUsd: telemetry.tokenNavUsd,
       multiplierWad: telemetry.multiplierWad,
       navUpdatedAt: telemetry.navUpdatedAt,
+      minRawOut100Usdc50BpsSlippage: executionParams.minRawOut100Usdc50BpsSlippage,
       recommendedAction: decisionIntelligence.recommendedAction,
       recommendedAllocationBps: executionParams.recommendedAllocationBps,
       issuedAt,

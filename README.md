@@ -146,14 +146,14 @@ If an LLM proposes a paused/stale ticker or exceeds the regime allocation cap (e
 git clone https://github.com/Alvinagustus/spillway.git
 cd spillway
 npm install
-npm test          # hardhat compile + tsc --noEmit + 24 Red-to-Green tests + live Mainnet telemetry
+npm test          # hardhat compile + tsc --noEmit + 23 Red-to-Green tests + live Mainnet telemetry
 npm run demo      # Prints live Base Mainnet 10-asset B20 + Chainlink NAV snapshot
 npm run demo:ai   # Runs live 10-asset strategist (with optional OpenAI-compatible LLM overlay)
 npm run build     # Builds Vite production UI bundle into dist/
 npm run dev       # Starts local UI dev server
 ```
 
-### Automated Test Coverage (24/24 Passing Across 5 Suites)
+### Automated Test Coverage (23/23 Passing Across 5 Suites)
 | Test Suite | Verified Invariants |
 | :--- | :--- |
 | `test/SpillwayTreasury.test.ts` | Constructor bounds, `ReserveFloorProtected`, `ExcessiveVenueSlippage` (250 bps revert vs 15 bps pass + 2-arg `Memo`), `StaleOraclePrice` & `InvalidOracleRound` (Treasury & direct Venue), `PolicyRegistry` & `isPaused(0)`, LTV `< 30%` + `-40%` crash recovery + `liquidityDesk` emergency unwind, 8:1 split race (`OnlyOwner` + `OracleRoundNotUpdated` + `syncMultiplierAnchor`), multi-asset `SNDKc` (`8.0x`) + zero-debt secondary asset isolation, `MockUSDC.claimFaucet()` cooldown, `repaymentBps = 0` clamp |
@@ -178,7 +178,7 @@ spillway/
 │   ├── server/             # Runtime & wallet loader
 │   ├── ui/                 # React 19 + Vite UI
 │   └── x402/               # @x402/core + @x402/evm verification, settlement, EIP-191 attestation & client helper
-└── test/                   # 5 Red-to-Green test suites (24 passing checks)
+└── test/                   # 5 Red-to-Green test suites (23 passing checks)
 ```
 
 To deploy fresh multi-asset contracts to Base Sepolia (reads `.env.local` automatically and funds `AGENT_PRIVATE_KEY` gas):

@@ -272,11 +272,14 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.ok(first.body.attestation.nonce);
     assert.ok(first.body.attestation.expiresAt);
 
-    // Cryptographic EIP-191 attestation verification (positive + tamper negative)
+    // Cryptographic EIP-191 attestation verification (positive + tamper negatives on NAV and minRawOut)
     assert.equal(await verifyIntelAttestation(first.body), true);
-    const tampered = structuredClone(first.body);
-    tampered.telemetry.tokenNavUsd = "999.9999";
-    assert.equal(await verifyIntelAttestation(tampered), false);
+    const tamperedNav = structuredClone(first.body);
+    tamperedNav.telemetry.tokenNavUsd = "999.9999";
+    assert.equal(await verifyIntelAttestation(tamperedNav), false);
+    const tamperedSlippage = structuredClone(first.body);
+    tamperedSlippage.executionParams.minRawOut100Usdc50BpsSlippage = "1";
+    assert.equal(await verifyIntelAttestation(tamperedSlippage), false);
 
     assert.equal(first.body.agentCycle.afterHealth.operatingReserve, "60");
     assert.equal(first.body.agentCycle.afterHealth.b20UiShares, "0");

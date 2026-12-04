@@ -20,6 +20,7 @@ export function App() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastIntelJson, setLastIntelJson] = useState<string | null>(null);
   const [lastNegativeProof, setLastNegativeProof] = useState<{
+    reverted: boolean;
     errorName: string;
     rawMessage: string;
   } | null>(null);

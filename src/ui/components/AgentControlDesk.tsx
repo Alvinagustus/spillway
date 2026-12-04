@@ -8,7 +8,7 @@ interface AgentControlDeskProps {
   busyAction: string | null;
   onRunAction: (action: string, extra?: Record<string, string>) => Promise<void>;
   lastIntelJson: string | null;
-  lastNegativeProof: { errorName: string; rawMessage: string } | null;
+  lastNegativeProof: { reverted: boolean; errorName: string; rawMessage: string } | null;
   usdcAddress: string;
   lastFaucetClaim: {
     recipient: string;
@@ -133,7 +133,12 @@ export function AgentControlDesk({
 
       {lastNegativeProof && (
         <div className="ticket-proof">
-          <strong>Onchain Revert Verified:</strong> <code>{lastNegativeProof.errorName}</code>
+          <strong>
+            {lastNegativeProof.reverted
+              ? "Onchain Revert Verified:"
+              : "Simulation Result (No Revert):"}
+          </strong>{" "}
+          <code>{lastNegativeProof.errorName}</code>
           <div className="num" style={{ fontSize: 11, marginTop: 4 }}>
             {lastNegativeProof.rawMessage}
           </div>

@@ -1,6 +1,6 @@
 import { metric } from "@vercel/functions";
 import { parseAbiItem } from "viem";
-import { serializeHealth } from "../src/agent/controller.js";
+import { serializeHealth, serializePortfolio } from "../src/agent/controller.js";
 import { NON_US_DISCLOSURE } from "../src/compliance/gate.js";
 import { loadSpillwayRuntime } from "../src/server/runtime.js";
 
@@ -8,7 +8,7 @@ const REVENUE_ROUTED_EVENT = parseAbiItem(
   "event RevenueRouted(uint256 indexed totalAmount, uint256 toReserve, uint256 toDebtRepayment, uint256 toSurplus, bytes32 indexed memo)",
 );
 const OVERFLOW_INVESTED_EVENT = parseAbiItem(
-  "event OverflowInvested(uint256 usdcSpent, uint256 b20RawBought, uint256 b20UiSharesBought, bytes32 indexed memo)",
+  "event OverflowInvested(address indexed b20Asset, uint256 usdcSpent, uint256 b20RawBought, uint256 b20UiSharesBought, bytes32 indexed memo)",
 );
 
 export async function GET() {
@@ -17,7 +17,10 @@ export async function GET() {
 
   try {
     const runtime = await loadSpillwayRuntime();
-    const health = await runtime.agent.readHealth();
+    const [health, portfolio] = await Promise.all([
+      runtime.agent.readHealth(),
+      runtime.agent.readPortfolio(),
+    ]);
 
     let revenueRoutedCount = 0;
     let overflowInvestedCount = 0;
@@ -60,8 +63,11 @@ export async function GET() {
         treasuryAddress: runtime.treasuryAddress,
         usdcAddress: runtime.usdcAddress,
         b20Address: runtime.b20Address,
+        navOracleAddress: runtime.navOracleAddress,
+        venueAddress: runtime.venueAddress,
         builderCode: runtime.agent.builderCode,
         health: serializeHealth(health),
+        portfolio: serializePortfolio(portfolio),
         recentEvents: {
           revenueRoutedCount,
           overflowInvestedCount,

@@ -27,6 +27,34 @@ const CALLS_PER_ASSET = 9;
 
 export type NavStatus = "LIVE" | "OFF_HOURS_HOLD" | "STALE_HEARTBEAT";
 
+export interface PublicB20TelemetrySummary {
+  ticker: string;
+  company: string;
+  tokenNavUsd: string;
+  impliedSharePriceUsd: string;
+  multiplierFormatted: string;
+  corporateActionDetected: boolean;
+  uiShares: string;
+  isTransfersPaused: boolean;
+  navStatus: NavStatus;
+  fetchedAt: string;
+}
+
+export function toPublicTelemetrySummary(r: B20TelemetryRecord): PublicB20TelemetrySummary {
+  return {
+    ticker: r.ticker,
+    company: r.company,
+    tokenNavUsd: r.tokenNavUsd,
+    impliedSharePriceUsd: r.impliedSharePriceUsd,
+    multiplierFormatted: r.multiplierFormatted,
+    corporateActionDetected: r.corporateActionDetected,
+    uiShares: r.uiShares,
+    isTransfersPaused: r.isTransfersPaused,
+    navStatus: r.navStatus,
+    fetchedAt: r.fetchedAt,
+  };
+}
+
 export interface B20TelemetryRecord {
   ticker: string;
   company: string;

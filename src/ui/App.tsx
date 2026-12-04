@@ -96,6 +96,13 @@ export function App() {
         if (action === "buy_intel_x402" && data.result) {
           setLastIntelJson(JSON.stringify(data.result, null, 2));
           const cycle = data.result.agentCycle;
+          if (cycle?.strategyDecision) {
+            const dec = cycle.strategyDecision;
+            pushTrace({
+              phase: "DECIDE",
+              summary: `[${dec.regime}] ${dec.rationale}`,
+            });
+          }
           pushTrace({
             phase: "EXECUTE",
             summary: `x402 settled for ${data.result.ticker}; ${cycle?.actions?.length ?? 0} treasury action(s) executed.`,
@@ -370,7 +377,7 @@ export function App() {
                     {treasury.treasuryAddress.slice(0, 10)}…{treasury.treasuryAddress.slice(-8)} ↗
                   </a>
                 ) : (
-                  "0xc21c82b6…35a8"
+                  "0x838dde3e…2a89"
                 )}
               </div>
             </div>
@@ -466,7 +473,7 @@ export function App() {
                 A2A Agent Card
               </a>
               <a
-                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0xc21c82b606b300eeea2d94bd39cf6433cfe035a8"}`}
+                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0x838dde3e1f707e07a151b9409bff893c225e2a89"}`}
                 target="_blank"
                 rel="noreferrer"
               >

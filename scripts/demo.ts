@@ -12,7 +12,7 @@ async function main() {
   }
 
   console.log("\n=== GOLDEN PATH VERIFICATION ===");
-  console.log("Run `npm test` to execute all 16 Red-to-Green contract, x402 EIP-3009, ERC-8021, and API tests.");
+  console.log("Run `npm test` to execute all 23 Red-to-Green contract, strategist, x402 EIP-3009, ERC-8021, API, and live telemetry tests (plus `npm run demo:ai`).");
 }
 
 main().catch((err) => {

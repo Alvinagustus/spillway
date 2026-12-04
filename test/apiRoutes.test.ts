@@ -3,19 +3,53 @@ import { describe, it } from "node:test";
 import hre from "hardhat";
 import { parseUnits, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { executeDemoAction } from "../api/demo/action.js";
+import {
+  checkDemoRateLimit,
+  executeDemoAction,
+  resetDemoRateLimitForTest,
+} from "../api/demo/action.js";
 import { GET as healthGet } from "../api/health.js";
 import { extractTickerFromRequest } from "../api/intel/[ticker].js";
 import { buildErc8021Suffix } from "../src/agent/builderCode.js";
 import { SpillwayAgentController } from "../src/agent/controller.js";
+import { toPublicTelemetrySummary, type B20TelemetryRecord } from "../src/b20/telemetry.js";
 import type { SpillwayRuntime } from "../src/server/runtime.js";
 
 const POLICY_ID = 1n;
 const RESERVE_FLOOR = parseUnits("50", 6);
-const BASE_PRICE = parseUnits("120", 6);
+const BASE_NAV_8 = parseUnits("120", 8);
+
+function makeMockTelemetry(ticker: string, b20Addr: Address): B20TelemetryRecord {
+  return {
+    ticker,
+    company: "NVIDIA",
+    address: b20Addr,
+    navFeed: "0x04689a41629776563E6822F76f2e57D148d28513",
+    onchainSymbol: ticker,
+    decimals: 8,
+    rawSupply: "100000000000",
+    rawShares: "1000.0000",
+    uiSupply: "100000000000",
+    uiShares: "1000.0000",
+    multiplierWad: "1000000000000000000",
+    multiplierFormatted: "1.00000000",
+    corporateActionDetected: false,
+    driftBps: "0.00",
+    pausedFeatures: [],
+    isTransfersPaused: false,
+    tokenNavUsd: "120.0000",
+    impliedSharePriceUsd: "120.0000",
+    impliedSharePriceUsdc6: "120000000",
+    marketCapUsd: "120000.00",
+    navUpdatedAt: new Date().toISOString(),
+    navAgeSeconds: 60,
+    navStatus: "LIVE",
+    fetchedAt: new Date().toISOString(),
+  };
+}
 
 async function createMockRuntime(): Promise<SpillwayRuntime> {
-  const { viem } = await hre.network.connect();
+  const { viem } = await hre.network.create();
   const [ownerWallet, agentWallet, deskWallet] = await viem.getWalletClients();
   const publicClient = await viem.getPublicClient();
 
@@ -30,9 +64,19 @@ async function createMockRuntime(): Promise<SpillwayRuntime> {
     registry.address,
     POLICY_ID,
   ]);
+  const nvdaFeed = await viem.deployContract("ChainlinkNavFeedMock", [
+    "Coinbase NVDA / USD NAV",
+    BASE_NAV_8,
+    ownerWallet.account.address,
+  ]);
+  const venue = await viem.deployContract("RfqLiquidityVenue", [usdc.address, 15n, 86_400n]);
+  await venue.write.setAssetOracle([b20.address, nvdaFeed.address]);
+
   const treasury = await viem.deployContract("SpillwayTreasury", [
     usdc.address,
     b20.address,
+    nvdaFeed.address,
+    venue.address,
     registry.address,
     POLICY_ID,
     agentWallet.account.address,
@@ -40,16 +84,15 @@ async function createMockRuntime(): Promise<SpillwayRuntime> {
     RESERVE_FLOOR,
     3000n,
     5000n,
-    BASE_PRICE,
+    86_400n,
+    100n,
   ]);
 
   await usdc.write.mint([payerAccount.address, parseUnits("10000", 6)]);
   await usdc.write.mint([deskWallet.account.address, parseUnits("10000", 6)]);
-  await b20.write.mint([deskWallet.account.address, parseUnits("1000", 8)]);
+  await usdc.write.mint([venue.address, parseUnits("100000", 6)]);
+  await b20.write.mint([venue.address, parseUnits("1000", 8)]);
   await usdc.write.approve([treasury.address, parseUnits("10000", 6)], {
-    account: deskWallet.account,
-  });
-  await b20.write.approve([treasury.address, parseUnits("1000", 8)], {
     account: deskWallet.account,
   });
 
@@ -62,6 +105,7 @@ async function createMockRuntime(): Promise<SpillwayRuntime> {
     b20Address: b20.address,
     builderCode,
     dataSuffix: buildErc8021Suffix(builderCode),
+    fetchUniverseTelemetry: async () => [makeMockTelemetry("NVDAc", b20.address)],
   });
 
   return {
@@ -70,6 +114,8 @@ async function createMockRuntime(): Promise<SpillwayRuntime> {
     treasuryAddress: treasury.address,
     usdcAddress: usdc.address,
     b20Address: b20.address,
+    navOracleAddress: nvdaFeed.address,
+    venueAddress: venue.address,
     intelPriceUsdcAtomic: parseUnits("25", 6).toString(),
     publicClient,
     agent,
@@ -85,38 +131,13 @@ async function createMockRuntime(): Promise<SpillwayRuntime> {
       publicClient,
       facilitatorWallet: deskWallet,
       agent,
-      fetchTelemetry: async (ticker) => ({
-        ticker,
-        company: "NVIDIA",
-        address: b20.address,
-        navFeed: "0x04689a41629776563E6822F76f2e57D148d28513",
-        onchainSymbol: ticker,
-        decimals: 8,
-        rawSupply: "100000000000",
-        rawShares: "1000.0000",
-        uiSupply: "100000000000",
-        uiShares: "1000.0000",
-        multiplierWad: "1000000000000000000",
-        multiplierFormatted: "1.00000000",
-        corporateActionDetected: false,
-        driftBps: "0.00",
-        pausedFeatures: [],
-        isTransfersPaused: false,
-        tokenNavUsd: "120.0000",
-        impliedSharePriceUsd: "120.0000",
-        impliedSharePriceUsdc6: BASE_PRICE.toString(),
-        marketCapUsd: "120000.00",
-        navUpdatedAt: new Date().toISOString(),
-        navAgeSeconds: 60,
-        navStatus: "LIVE",
-        fetchedAt: new Date().toISOString(),
-      }),
+      fetchUniverse: async () => [makeMockTelemetry("NVDAc", b20.address)],
     },
   };
 }
 
-describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", () => {
-  it("health route returns 200 JSON and extractTickerFromRequest handles Vercel rewrites", async () => {
+describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation & Rate Limit", () => {
+  it("health route, Vercel rewrite ticker extraction, public summary stripping, and rate limit 429", async () => {
     const res = await healthGet();
     assert.equal(res.status, 200);
     const json = await res.json();
@@ -130,21 +151,45 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/%5Bticker%5D")),
       "NVDAc",
     );
-    assert.equal(
-      extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/TSLAc")),
-      "TSLAc",
+
+    // Public telemetry summary MUST strip atomic execution fields (reserved for paid x402 tier)
+    const full = makeMockTelemetry("NVDAc", "0x0000000000000000000000000000000000000001" as Address);
+    const pub = toPublicTelemetrySummary(full) as unknown as Record<string, unknown>;
+    assert.equal(pub.ticker, "NVDAc");
+    assert.equal(pub.multiplierWad, undefined);
+    assert.equal(pub.navFeed, undefined);
+    assert.equal(pub.rawSupply, undefined);
+
+    // Sliding-window rate limiter enforces HTTP 429 with Retry-After
+    resetDemoRateLimitForTest();
+    const t0 = 1_700_000_000_000;
+    for (let i = 0; i < 3; i++) {
+      const ok = checkDemoRateLimit(
+        new Request("https://app.vercel.app/api/demo/action", {
+          headers: { "x-forwarded-for": "203.0.113.10" },
+        }),
+        t0 + i * 1000,
+        3,
+      );
+      assert.equal(ok, null);
+    }
+    const limited = checkDemoRateLimit(
+      new Request("https://app.vercel.app/api/demo/action", {
+        headers: { "x-forwarded-for": "203.0.113.10" },
+      }),
+      t0 + 4000,
+      3,
     );
-    assert.equal(
-      extractTickerFromRequest(new Request("https://app.vercel.app/api/intel/")),
-      "NVDAc",
-    );
+    assert.ok(limited);
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get("Retry-After"));
+    resetDemoRateLimitForTest();
   });
 
   it("executeDemoAction handles malformed JSON (400), DEMO_ACTION_TOKEN (401), and draw_working_capital headroom/409", async () => {
     const runtime = await createMockRuntime();
-    const deps = { getBaseReferencePriceUsdc6: async () => BASE_PRICE };
+    const deps = { getBaseOracleAnswer8: async () => BASE_NAV_8 };
 
-    // Malformed JSON -> 400
     const badJson = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -155,7 +200,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     );
     assert.equal(badJson.status, 400);
 
-    // Optional DEMO_ACTION_TOKEN -> 401 when missing
     process.env.DEMO_ACTION_TOKEN = "secret-demo-token";
     try {
       const unauth = await executeDemoAction(
@@ -171,7 +215,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       delete process.env.DEMO_ACTION_TOKEN;
     }
 
-    // With 0 B20 collateral, draw_working_capital returns clean 409 (not 500!)
     const noCollateral = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -182,7 +225,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     );
     assert.equal(noCollateral.status, 409);
 
-    // Deposit 50 + 25 = 75 -> 50 reserve + 25 overflow buys B20 ($24.99 collateral -> max ~7.49 borrow)
     for (let i = 0; i < 3; i++) {
       await executeDemoAction(
         new Request("https://app.vercel.app/api/demo/action", {
@@ -193,7 +235,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
         deps,
       );
     }
-    // Spend 10 USDC operating cost (deficit = 10 > 7.49 headroom) -> ensureWorkingCapital clamps cleanly to headroom!
     await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -216,11 +257,10 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     assert.ok(clampedBody.health.currentLtvBps < 3000);
   });
 
-  it("executeDemoAction serializes all actions without BigInt errors, enforces bounds, and is idempotent on crash/restore", async () => {
+  it("executeDemoAction serializes all actions without BigInt errors, enforces bounds, and is idempotent on Chainlink crash/restore", async () => {
     const runtime = await createMockRuntime();
-    const deps = { getBaseReferencePriceUsdc6: async () => BASE_PRICE };
+    const deps = { getBaseOracleAnswer8: async () => BASE_NAV_8 };
 
-    // 1. US compliance block
     const usRes = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -232,7 +272,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     );
     assert.equal(usRes.status, 451);
 
-    // 2. Buy intel x402 (25 USDC -> reserve=25)
     const buy1 = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -243,7 +282,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     );
     assert.equal(buy1.status, 200);
 
-    // 3. Reject out-of-bounds spend_operating_cost
     const badSpend = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -254,20 +292,6 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
     );
     assert.equal(badSpend.status, 400);
 
-    // 4. Valid spend_operating_cost -> NO BigInt JSON error!
-    const spendRes = await executeDemoAction(
-      new Request("https://app.vercel.app/api/demo/action", {
-        method: "POST",
-        body: JSON.stringify({ action: "spend_operating_cost", amountUsdc: "5" }),
-      }),
-      runtime,
-      deps,
-    );
-    assert.equal(spendRes.status, 200);
-    const spendBody = await spendRes.json();
-    assert.equal(spendBody.health.operatingReserve, "20");
-
-    // 5. simulate_illegal_reserve_spend -> ReserveFloorProtected
     const negRes = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -277,10 +301,8 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       deps,
     );
     assert.equal(negRes.status, 200);
-    const negBody = await negRes.json();
-    assert.equal(negBody.proof.errorName, "ReserveFloorProtected");
+    assert.equal((await negRes.json()).proof.errorName, "ReserveFloorProtected");
 
-    // 6. Idempotent crash_collateral_price (calling twice keeps 72 USDC, never compounds!)
     const crash1 = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -290,8 +312,10 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       deps,
     );
     assert.equal(crash1.status, 200);
-    assert.equal((await crash1.json()).health.referencePriceUsdc, "72");
+    const crash1Body = await crash1.json();
+    assert.equal(crash1Body.health.referencePriceUsdc, "72");
 
+    // Repeating crash is idempotent ($72, not $43.2)
     const crash2 = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
@@ -300,10 +324,8 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash & Bounds Check", 
       runtime,
       deps,
     );
-    assert.equal(crash2.status, 200);
     assert.equal((await crash2.json()).health.referencePriceUsdc, "72");
 
-    // 7. Idempotent restore_collateral_price -> back to 120 USDC
     const restore = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",

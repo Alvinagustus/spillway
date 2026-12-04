@@ -33,11 +33,13 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
       {h?.creditFrozen && (
         <div className="night-alert" role="alert">
           <strong>Credit Frozen:</strong>{" "}
-          {h.priceStale
-            ? "B20 uiMultiplier changed; reference price re-anchor required."
-            : `LTV (${(h.currentLtvBps / 100).toFixed(2)}%) reached max cap (${(
-                h.maxLtvBps / 100
-              ).toFixed(2)}%). Overflow buys & new borrows are halted until deleveraged.`}
+          {h.oracleStale
+            ? "Chainlink NAV oracle heartbeat expired; execution halted until fresh round arrives."
+            : h.priceStale
+              ? "B20 uiMultiplier changed; owner multiplier anchor sync required after new Chainlink round."
+              : `LTV (${(h.currentLtvBps / 100).toFixed(2)}%) reached max cap (${(
+                  h.maxLtvBps / 100
+                ).toFixed(2)}%). Overflow buys & new borrows are halted until deleveraged.`}
         </div>
       )}
 
@@ -96,9 +98,23 @@ export function TreasuryWaterfall({ treasury, unavailableReason }: TreasuryWater
             <td>{h ? `${h.b20RawBalance} raw / ${h.b20UiShares} UI` : "—"}</td>
           </tr>
           <tr>
-            <th>Treasury Reference Price (per 1.0 UI Share)</th>
-            <td>{h ? `$${h.referencePriceUsdc} USDC` : "—"}</td>
+            <th>Chainlink NAV Oracle Price (Primary UI Share)</th>
+            <td>
+              {h
+                ? `$${h.referencePriceUsdc} USDC (${h.oracleStale ? "STALE" : "FRESH"})`
+                : "—"}
+            </td>
           </tr>
+          {treasury?.portfolio && treasury.portfolio.length > 0 && (
+            <tr>
+              <th>Registered B20 Vault Assets</th>
+              <td>
+                {treasury.portfolio
+                  .map((p) => `${p.symbol}: ${Number(p.uiShares).toFixed(4)} sh ($${Number(p.collateralValueUsdc).toFixed(2)})`)
+                  .join(" · ")}
+              </td>
+            </tr>
+          )}
           <tr>
             <th>Treasury Contract (Base Sepolia)</th>
             <td>

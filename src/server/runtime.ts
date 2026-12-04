@@ -20,6 +20,8 @@ export interface SpillwayRuntime {
   treasuryAddress: Address;
   usdcAddress: Address;
   b20Address: Address;
+  navOracleAddress: Address | null;
+  venueAddress: Address | null;
   intelPriceUsdcAtomic: string;
   publicClient: PublicClient;
   agent: SpillwayAgentController;
@@ -48,6 +50,8 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
   const treasuryAddress = readAddress("TREASURY_ADDRESS");
   const usdcAddress = readAddress("USDC_ADDRESS");
   const b20Address = readAddress("B20_ADDRESS");
+  const navOracleAddress = readAddress("NAV_ORACLE_ADDRESS") ?? null;
+  const venueAddress = readAddress("VENUE_ADDRESS") ?? null;
   const agentKey = readPrivateKey("AGENT_PRIVATE_KEY");
   const facilitatorKey = readPrivateKey("FACILITATOR_PRIVATE_KEY") ?? agentKey;
   const ownerKey = readPrivateKey("DEPLOYER_PRIVATE_KEY");
@@ -116,6 +120,8 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
     treasuryAddress: treasuryAddress!,
     usdcAddress: usdcAddress!,
     b20Address: b20Address!,
+    navOracleAddress,
+    venueAddress,
     intelPriceUsdcAtomic,
     publicClient,
     agent,

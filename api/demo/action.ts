@@ -1,6 +1,6 @@
 import { metric } from "@vercel/functions";
-import { parseUnits } from "viem";
-import { serializeHealth, TREASURY_ABI } from "../../src/agent/controller.js";
+import { parseAbi, parseUnits } from "viem";
+import { serializeHealth } from "../../src/agent/controller.js";
 import { fetchTickerTelemetry } from "../../src/b20/telemetry.js";
 import { enforceNonUsExecution, NON_US_DISCLOSURE } from "../../src/compliance/gate.js";
 import { loadSpillwayRuntime, type SpillwayRuntime } from "../../src/server/runtime.js";
@@ -15,7 +15,59 @@ type DemoActionType =
   | "restore_collateral_price";
 
 export interface DemoActionDeps {
-  getBaseReferencePriceUsdc6?: () => Promise<bigint>;
+  getBaseOracleAnswer8?: (symbol: string) => Promise<bigint>;
+}
+
+const CHAINLINK_MOCK_ABI = parseAbi(["function updateAnswer(int256 newAnswer) external"]);
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 8;
+const ipHits = new Map<string, number[]>();
+
+export function checkDemoRateLimit(
+  request: Request,
+  nowMs = Date.now(),
+  maxRequests = RATE_LIMIT_MAX_REQUESTS,
+): Response | null {
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const clientKey = vercelForwarded || realIp || forwarded || "unknown";
+
+  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
+  if (ipHits.size > 200) {
+    for (const [k, stamps] of ipHits) {
+      const kept = stamps.filter((ts) => ts > cutoff);
+      if (kept.length === 0) ipHits.delete(k);
+      else ipHits.set(k, kept);
+    }
+  }
+  const recent = (ipHits.get(clientKey) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((recent[0] + RATE_LIMIT_WINDOW_MS - nowMs) / 1000));
+    ipHits.set(clientKey, recent);
+    return Response.json(
+      {
+        error: "Rate limit exceeded for demo actions",
+        retryAfterSeconds: retryAfterSec,
+        complianceNotice: NON_US_DISCLOSURE,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(retryAfterSec),
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+  recent.push(nowMs);
+  ipHits.set(clientKey, recent);
+  return null;
+}
+
+export function resetDemoRateLimitForTest(): void {
+  ipHits.clear();
 }
 
 function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
@@ -29,16 +81,28 @@ function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
   return parseUnits(input, 6);
 }
 
-async function resolveBasePriceUsdc6(deps?: DemoActionDeps): Promise<bigint> {
-  if (deps?.getBaseReferencePriceUsdc6) {
-    return deps.getBaseReferencePriceUsdc6();
+async function resolveBaseOracleAnswer8(
+  symbol: string,
+  fallbackImpliedUsdc6: bigint,
+  deps?: DemoActionDeps,
+): Promise<bigint> {
+  if (deps?.getBaseOracleAnswer8) {
+    return deps.getBaseOracleAnswer8(symbol);
   }
-  const envPrice = process.env.BASE_REFERENCE_PRICE_USDC?.trim();
-  if (envPrice && /^\d+$/.test(envPrice) && BigInt(envPrice) > 0n) {
-    return BigInt(envPrice);
+  try {
+    const live = await fetchTickerTelemetry(symbol);
+    const parsed = parseUnits(live.tokenNavUsd, 8);
+    if (parsed > 0n) return parsed;
+  } catch {
+    // Fall back to onchain asset price or NVDAc env reference price
   }
-  const live = await fetchTickerTelemetry("NVDAc");
-  return BigInt(live.impliedSharePriceUsdc6);
+  if (symbol.toUpperCase() === "NVDAC") {
+    const envPrice = process.env.BASE_REFERENCE_PRICE_USDC?.trim();
+    if (envPrice && /^\d+$/.test(envPrice) && BigInt(envPrice) > 0n) {
+      return BigInt(envPrice) * 100n;
+    }
+  }
+  return fallbackImpliedUsdc6 > 0n ? fallbackImpliedUsdc6 * 100n : parseUnits("150", 8);
 }
 
 export async function executeDemoAction(
@@ -159,27 +223,40 @@ export async function executeDemoAction(
     if (!runtime.ownerWallet?.account) {
       return Response.json({ error: "DEPLOYER_PRIVATE_KEY not configured" }, { status: 503 });
     }
-    const basePrice = await resolveBasePriceUsdc6(deps);
-    // Idempotent target: never compounds on repeated clicks
-    const nextPrice =
-      action === "crash_collateral_price" ? (basePrice * 60n) / 100n : basePrice;
+    const portfolio = await runtime.agent.readPortfolio();
+    if (portfolio.length === 0) {
+      return Response.json({ error: "No registered B20 oracle found" }, { status: 503 });
+    }
 
-    const txHash = await runtime.ownerWallet.writeContract({
-      account: runtime.ownerWallet.account,
-      chain: runtime.ownerWallet.chain,
-      address: runtime.treasuryAddress,
-      abi: TREASURY_ABI,
-      functionName: "setReferencePrice",
-      args: [nextPrice],
-    });
-    const receipt = await runtime.publicClient.waitForTransactionReceipt({ hash: txHash });
-    if (receipt.status !== "success") {
-      throw new Error(`setReferencePrice reverted onchain (${txHash})`);
+    let lastTxHash: `0x${string}` | null = null;
+    for (const pos of portfolio) {
+      const baseAnswer8 = await resolveBaseOracleAnswer8(
+        pos.symbol,
+        pos.impliedSharePriceUsdcRaw,
+        deps,
+      );
+      // Idempotent target: never compounds on repeated clicks
+      const nextAnswer8 =
+        action === "crash_collateral_price" ? (baseAnswer8 * 60n) / 100n : baseAnswer8;
+
+      const txHash = await runtime.ownerWallet.writeContract({
+        account: runtime.ownerWallet.account,
+        chain: runtime.ownerWallet.chain,
+        address: pos.oracle,
+        abi: CHAINLINK_MOCK_ABI,
+        functionName: "updateAnswer",
+        args: [nextAnswer8],
+      });
+      const receipt = await runtime.publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== "success") {
+        throw new Error(`ChainlinkNavFeedMock.updateAnswer reverted onchain (${txHash})`);
+      }
+      lastTxHash = txHash;
     }
 
     return Response.json({
       action,
-      txHash,
+      txHash: lastTxHash,
       health: serializeHealth(await runtime.agent.readHealth()),
       complianceNotice: NON_US_DISCLOSURE,
     });
@@ -196,6 +273,12 @@ export async function POST(request: Request) {
   if (blocked) {
     metric("demo.action", 1, { outcome: "blocked_jurisdiction" });
     return blocked;
+  }
+
+  const rateLimited = checkDemoRateLimit(request);
+  if (rateLimited) {
+    metric("demo.action", 1, { outcome: "rate_limited" });
+    return rateLimited;
   }
 
   const expectedToken = process.env.DEMO_ACTION_TOKEN?.trim();

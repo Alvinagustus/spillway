@@ -1,28 +1,28 @@
 export interface B20AssetTelemetry {
   ticker: string;
   company: string;
-  address: string;
-  navFeed: string;
-  onchainSymbol: string;
-  decimals: number;
-  rawSupply: string;
-  rawShares: string;
-  uiSupply: string;
-  uiShares: string;
-  multiplierWad: string;
-  multiplierFormatted: string;
-  corporateActionDetected: boolean;
-  driftBps: string;
-  pausedFeatures: number[];
-  isTransfersPaused: boolean;
   tokenNavUsd: string;
   impliedSharePriceUsd: string;
-  impliedSharePriceUsdc6: string;
-  marketCapUsd: string;
-  navUpdatedAt: string;
-  navAgeSeconds: number;
+  multiplierFormatted: string;
+  corporateActionDetected: boolean;
+  uiShares: string;
+  isTransfersPaused: boolean;
   navStatus: "LIVE" | "OFF_HOURS_HOLD" | "STALE_HEARTBEAT";
   fetchedAt: string;
+}
+
+export interface PortfolioAsset {
+  asset: string;
+  oracle: string;
+  symbol: string;
+  rawBalance: string;
+  uiShares: string;
+  collateralValueUsdc: string;
+  impliedSharePriceUsdc: string;
+  oracleUpdatedAt: number;
+  oracleStale: boolean;
+  multiplierStale: boolean;
+  paused: boolean;
 }
 
 export interface TreasuryHealth {
@@ -36,6 +36,8 @@ export interface TreasuryHealth {
   currentLtvBps: number;
   maxLtvBps: number;
   referencePriceUsdc: string;
+  oracleUpdatedAt: number;
+  oracleStale: boolean;
   priceStale: boolean;
   creditFrozen: boolean;
 }
@@ -45,8 +47,11 @@ export interface TreasuryApiResponse {
   treasuryAddress: string;
   usdcAddress: string;
   b20Address: string;
+  navOracleAddress?: string | null;
+  venueAddress?: string | null;
   builderCode: string;
   health: TreasuryHealth;
+  portfolio?: PortfolioAsset[];
   recentEvents: {
     revenueRoutedCount: number;
     overflowInvestedCount: number;

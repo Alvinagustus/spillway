@@ -15,6 +15,7 @@
     "test:telemetry": "tsx --test test/b20Telemetry.test.ts",
     "deploy:sepolia": "tsx scripts/deploy-sepolia.ts",
     "demo": "tsx scripts/demo.ts",
+    "demo:ai": "tsx scripts/demo-ai.ts",
     "test": "npm run compile && npm run typecheck && npm run test:contracts && npm run test:telemetry"
   },
   "dependencies": {

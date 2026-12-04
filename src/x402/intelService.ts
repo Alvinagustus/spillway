@@ -10,14 +10,32 @@ import type { Network, PaymentRequired, PaymentRequirements } from "@x402/core/t
 import { toClientEvmSigner, toFacilitatorEvmSigner } from "@x402/evm";
 import { registerExactEvmScheme as registerClientExactEvm } from "@x402/evm/exact/client";
 import { registerExactEvmScheme as registerFacilitatorExactEvm } from "@x402/evm/exact/facilitator";
-import type { Address, Hex, PublicClient, WalletClient } from "viem";
 import {
-  serializeHealth,
+  keccak256,
+  stringToHex,
+  verifyMessage,
+  type Address,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+} from "viem";
+import {
+  serializeAgentCycle,
   type AgentCycleReport,
   type SpillwayAgentController,
 } from "../agent/controller.js";
-import { findB20Asset } from "../b20/registry.js";
-import { fetchTickerTelemetry, type B20TelemetryRecord } from "../b20/telemetry.js";
+import {
+  classifyRegime,
+  scoreB20Universe,
+  type ScoredB20Candidate,
+  type StrategyRegime,
+} from "../agent/strategist.js";
+import { BASE_MAINNET_POLICY_REGISTRY, findB20Asset } from "../b20/registry.js";
+import {
+  fetchAllB20Telemetry,
+  fetchTickerTelemetry,
+  type B20TelemetryRecord,
+} from "../b20/telemetry.js";
 import { NON_US_DISCLOSURE } from "../compliance/gate.js";
 
 export interface IntelServiceContext {
@@ -29,6 +47,8 @@ export interface IntelServiceContext {
   facilitatorWallet: WalletClient;
   agent: SpillwayAgentController;
   fetchTelemetry?: (ticker: string) => Promise<B20TelemetryRecord>;
+  fetchUniverse?: () => Promise<B20TelemetryRecord[]>;
+  attestationSigner?: WalletClient;
 }
 
 export interface IntelRiskSummary {
@@ -37,6 +57,50 @@ export interface IntelRiskSummary {
   navStatus: B20TelemetryRecord["navStatus"];
   transfersPaused: boolean;
   recommendedTreasuryMode: "NORMAL_OVERFLOW" | "CAUTION_NAV_STALE" | "HALT_PAUSED";
+}
+
+export interface IntelExecutionParams {
+  b20Precompile: Address;
+  chainlinkNavFeed: Address;
+  policyRegistry: Address;
+  decimals: number;
+  multiplierWad: string;
+  impliedSharePriceUsdc6: string;
+  rawUnitsPer100Usdc: string;
+  minRawOut100Usdc50BpsSlippage: string;
+  recommendedAllocationBps: number;
+  maxVenueSlippageBps: number;
+}
+
+export interface IntelCrossAssetRanking {
+  rank: number;
+  universeSize: number;
+  compositeScore: number;
+  regime: StrategyRegime;
+  topPickTicker: string;
+  topCandidates: Array<{
+    ticker: string;
+    compositeScore: number;
+    navStatus: B20TelemetryRecord["navStatus"];
+    impliedSharePriceUsd: string;
+  }>;
+  rotationAdvice: string;
+}
+
+export interface LtvStressScenario {
+  shockPct: number;
+  shockedCollateralUsd: string;
+  projectedLtvBps: number;
+  creditFrozen: boolean;
+  usdcDeleverageRequiredFor20PctLtv: string;
+}
+
+export interface IntelAttestation {
+  scheme: "eip191-keccak256";
+  signer: Address;
+  issuedAt: string;
+  payloadHash: Hex;
+  signature: Hex;
 }
 
 const facilitatorCache = new WeakMap<PublicClient, Map<string, x402Facilitator>>();
@@ -138,7 +202,7 @@ export function buildPaymentRequired(
     ...(errorReason ? { error: errorReason } : {}),
     resource: {
       url: requestUrl,
-      description: `Spillway Live B20 & Chainlink NAV Intelligence for ${ticker}`,
+      description: `Spillway Signed B20 Execution Intel, Cross-Asset Ranking & LTV Stress Matrix for ${ticker}`,
       mimeType: "application/json",
     },
     accepts: [requirement],
@@ -160,6 +224,148 @@ function summarizeRisk(telemetry: B20TelemetryRecord): IntelRiskSummary {
     transfersPaused: telemetry.isTransfersPaused,
     recommendedTreasuryMode,
   };
+}
+
+function buildExecutionParams(
+  telemetry: B20TelemetryRecord,
+  recommendedAllocationBps: number,
+): IntelExecutionParams {
+  const sharePriceUsdc6 = BigInt(telemetry.impliedSharePriceUsdc6 || "0");
+  const multWad = BigInt(telemetry.multiplierWad || "1000000000000000000");
+  const rawTokenPriceUsdc6 =
+    sharePriceUsdc6 > 0n ? (sharePriceUsdc6 * multWad) / 10n ** 18n : 0n;
+  const rawUnitsPer100Usdc =
+    rawTokenPriceUsdc6 > 0n ? (100_000_000n * 100_000_000n) / rawTokenPriceUsdc6 : 0n;
+  const minRawOut50Bps = (rawUnitsPer100Usdc * 9950n) / 10_000n;
+
+  return {
+    b20Precompile: telemetry.address as Address,
+    chainlinkNavFeed: telemetry.navFeed as Address,
+    policyRegistry: BASE_MAINNET_POLICY_REGISTRY,
+    decimals: telemetry.decimals,
+    multiplierWad: telemetry.multiplierWad,
+    impliedSharePriceUsdc6: telemetry.impliedSharePriceUsdc6,
+    rawUnitsPer100Usdc: rawUnitsPer100Usdc.toString(),
+    minRawOut100Usdc50BpsSlippage: minRawOut50Bps.toString(),
+    recommendedAllocationBps,
+    maxVenueSlippageBps: 100,
+  };
+}
+
+function buildCrossAssetRanking(
+  target: B20TelemetryRecord,
+  scoredUniverse: readonly ScoredB20Candidate[],
+): IntelCrossAssetRanking {
+  const idx = scoredUniverse.findIndex(
+    (c) => c.ticker.toUpperCase() === target.ticker.toUpperCase(),
+  );
+  const rank = idx >= 0 ? idx + 1 : 1;
+  const self = idx >= 0 ? scoredUniverse[idx] : scoredUniverse[0];
+  const top = scoredUniverse[0];
+  const gate = classifyRegime(self ?? null, 0, false);
+
+  let rotationAdvice: string;
+  if (!top || top.ticker.toUpperCase() === target.ticker.toUpperCase()) {
+    rotationAdvice = `${target.ticker} is ranked #${rank}/${scoredUniverse.length} (score ${self?.compositeScore ?? 0}/100, ${gate.regime}).`;
+  } else {
+    rotationAdvice = `${target.ticker} is ranked #${rank}/${scoredUniverse.length} (${target.navStatus}, score ${self?.compositeScore ?? 0}/100); consider rotating overflow to #1 ${top.ticker} (${top.navStatus}, score ${top.compositeScore}/100).`;
+  }
+
+  return {
+    rank,
+    universeSize: scoredUniverse.length,
+    compositeScore: self?.compositeScore ?? 0,
+    regime: gate.regime,
+    topPickTicker: top?.ticker ?? target.ticker,
+    topCandidates: scoredUniverse.slice(0, 3).map((c) => ({
+      ticker: c.ticker,
+      compositeScore: c.compositeScore,
+      navStatus: c.navStatus,
+      impliedSharePriceUsd: c.impliedSharePriceUsd,
+    })),
+    rotationAdvice,
+  };
+}
+
+function buildLtvStressMatrix(): LtvStressScenario[] {
+  // Standardized $1,000 collateral position with $250 working-capital debt (25% baseline LTV, 30% freeze cap)
+  const baseCollateral = 1000;
+  const baseDebt = 250;
+  const maxLtvBps = 3000;
+  const targetLtv = 0.2;
+
+  return [-10, -20, -30, -40, -50].map((shockPct) => {
+    const shockedCollateral = baseCollateral * (1 + shockPct / 100);
+    const projectedLtvBps = Math.ceil((baseDebt * 10_000) / shockedCollateral);
+    const creditFrozen = projectedLtvBps >= maxLtvBps;
+    const rawUnwind = creditFrozen
+      ? Math.max(0, (baseDebt - targetLtv * shockedCollateral) / (1 - targetLtv))
+      : 0;
+
+    return {
+      shockPct,
+      shockedCollateralUsd: shockedCollateral.toFixed(2),
+      projectedLtvBps,
+      creditFrozen,
+      usdcDeleverageRequiredFor20PctLtv: rawUnwind.toFixed(2),
+    };
+  });
+}
+
+export function computeIntelAttestationHash(fields: {
+  chainId: number;
+  ticker: string;
+  tokenNavUsd: string;
+  multiplierWad: string;
+  navUpdatedAt: string;
+  recommendedAllocationBps: number;
+  issuedAt: string;
+}): Hex {
+  const canonical = JSON.stringify([
+    fields.chainId,
+    fields.ticker,
+    fields.tokenNavUsd,
+    fields.multiplierWad,
+    fields.navUpdatedAt,
+    fields.recommendedAllocationBps,
+    fields.issuedAt,
+  ]);
+  return keccak256(stringToHex(canonical));
+}
+
+export async function verifyIntelAttestation(
+  intelBody: {
+    chainId: number;
+    ticker: string;
+    telemetry: { tokenNavUsd: string; multiplierWad: string; navUpdatedAt: string };
+    executionParams: { recommendedAllocationBps: number };
+    attestation: IntelAttestation;
+  },
+  expectedSigner?: Address,
+): Promise<boolean> {
+  if (
+    expectedSigner &&
+    intelBody.attestation.signer.toLowerCase() !== expectedSigner.toLowerCase()
+  ) {
+    return false;
+  }
+  const expectedHash = computeIntelAttestationHash({
+    chainId: intelBody.chainId,
+    ticker: intelBody.ticker,
+    tokenNavUsd: intelBody.telemetry.tokenNavUsd,
+    multiplierWad: intelBody.telemetry.multiplierWad,
+    navUpdatedAt: intelBody.telemetry.navUpdatedAt,
+    recommendedAllocationBps: intelBody.executionParams.recommendedAllocationBps,
+    issuedAt: intelBody.attestation.issuedAt,
+  });
+  if (expectedHash !== intelBody.attestation.payloadHash) {
+    return false;
+  }
+  return verifyMessage({
+    address: intelBody.attestation.signer,
+    message: { raw: expectedHash },
+    signature: intelBody.attestation.signature,
+  });
 }
 
 function paymentRequiredResponse(
@@ -237,8 +443,20 @@ export async function handlePaidIntelRequest(
 
   // Fetch live Base Mainnet telemetry BEFORE settling payment so RPC failure never charges the user
   let telemetry: B20TelemetryRecord;
+  let universe: B20TelemetryRecord[] = [];
   try {
-    telemetry = await (ctx.fetchTelemetry ?? fetchTickerTelemetry)(asset.ticker);
+    if (ctx.fetchUniverse) {
+      universe = await ctx.fetchUniverse();
+      const found = universe.find((u) => u.ticker.toUpperCase() === asset.ticker.toUpperCase());
+      telemetry = found ?? (await (ctx.fetchTelemetry ?? fetchTickerTelemetry)(asset.ticker));
+    } else if (ctx.fetchTelemetry) {
+      telemetry = await ctx.fetchTelemetry(asset.ticker);
+      universe = [telemetry];
+    } else {
+      universe = await fetchAllB20Telemetry();
+      const found = universe.find((u) => u.ticker.toUpperCase() === asset.ticker.toUpperCase());
+      telemetry = found ?? (await fetchTickerTelemetry(asset.ticker));
+    }
   } catch (err) {
     console.error("Pre-settlement telemetry fetch failed:", err);
     return Response.json(
@@ -271,34 +489,77 @@ export async function handlePaidIntelRequest(
   try {
     agentCycle = await ctx.agent.settleAndRebalance(
       `x402:${asset.ticker}:${Date.now()}`,
+      asset.ticker,
+      universe,
     );
   } catch (err) {
     agentCycleError = err instanceof Error ? err.message : String(err);
     console.error("Post-settlement agent rebalance failed:", err);
   }
 
+  const scoredUniverse = scoreB20Universe(
+    universe,
+    agentCycle?.afterHealth.currentLtvBps ?? 0,
+  );
+  const crossAssetRanking = buildCrossAssetRanking(telemetry, scoredUniverse);
+  const selfCandidate =
+    scoredUniverse.find((c) => c.ticker.toUpperCase() === asset.ticker.toUpperCase()) ?? null;
+  const regimeGate = classifyRegime(
+    selfCandidate,
+    agentCycle?.afterHealth.currentLtvBps ?? 0,
+    false,
+  );
+  const executionParams = buildExecutionParams(telemetry, regimeGate.maxAllocationBps);
+  const ltvStressMatrix = buildLtvStressMatrix();
   const riskSummary = summarizeRisk(telemetry);
+
+  const signerWallet = ctx.attestationSigner ?? ctx.agent.agentWallet;
+  const signerAccount = signerWallet.account;
+  let attestation: IntelAttestation | null = null;
+  if (signerAccount) {
+    const issuedAt = new Date().toISOString();
+    const payloadHash = computeIntelAttestationHash({
+      chainId: ctx.chainId,
+      ticker: asset.ticker,
+      tokenNavUsd: telemetry.tokenNavUsd,
+      multiplierWad: telemetry.multiplierWad,
+      navUpdatedAt: telemetry.navUpdatedAt,
+      recommendedAllocationBps: executionParams.recommendedAllocationBps,
+      issuedAt,
+    });
+    const signature = await signerWallet.signMessage({
+      account: signerAccount,
+      message: { raw: payloadHash },
+    });
+    attestation = {
+      scheme: "eip191-keccak256",
+      signer: signerAccount.address,
+      issuedAt,
+      payloadHash,
+      signature,
+    };
+  }
+
   const paymentResponseHeader = encodePaymentResponseHeader(settleResult);
 
   return Response.json(
     {
+      tier: "PAID_EXECUTION_INTEL_V2",
+      chainId: ctx.chainId,
       ticker: asset.ticker,
       telemetry,
       riskSummary,
+      executionParams,
+      crossAssetRanking,
+      ltvStressMatrix,
+      attestation,
       settlement: {
         success: settleResult.success,
         transaction: settleResult.transaction,
         network: settleResult.network,
         payer: settleResult.payer ?? verifyResult.payer ?? null,
       },
-      agentCycle: agentCycle
-        ? {
-            builderCode: agentCycle.builderCode,
-            actions: agentCycle.actions,
-            beforeHealth: serializeHealth(agentCycle.beforeHealth),
-            afterHealth: serializeHealth(agentCycle.afterHealth),
-          }
-        : null,
+      agentCycle: agentCycle ? serializeAgentCycle(agentCycle) : null,
       ...(agentCycleError ? { agentCycleError } : {}),
       complianceNotice: NON_US_DISCLOSURE,
     },

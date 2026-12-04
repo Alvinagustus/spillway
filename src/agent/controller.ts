@@ -10,36 +10,47 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
+import { fetchAllB20Telemetry, type B20TelemetryRecord } from "../b20/telemetry.js";
+import {
+  createEnvLlmAdvisor,
+  decideOverflowStrategy,
+  serializeStrategyDecision,
+  type LlmStrategyAdvisor,
+  type RegisteredVaultAsset,
+  type StrategyDecision,
+  type StrategyDecisionSerialized,
+} from "./strategist.js";
 
 export const TREASURY_ABI = parseAbi([
   "function depositRevenue(uint256 amount, bytes32 memo) external",
   "function syncUnallocatedRevenue(bytes32 memo) external",
+  "function syncMultiplierAnchor(address b20Addr) external",
   "function investOverflow(uint256 usdcAmount, uint256 minRawAmount, bytes32 memo) external",
+  "function investOverflowAsset(address b20Addr, uint256 usdcAmount, uint256 minRawAmount, bytes32 memo) external",
   "function drawWorkingCapital(uint256 usdcAmount, bytes32 memo) external",
   "function repayDebt(uint256 usdcAmount, bytes32 memo) external",
   "function deleverageB20(uint256 rawAmount, bytes32 memo) external",
+  "function deleverageAsset(address b20Addr, uint256 rawAmount, uint256 minUsdcOut, bytes32 memo) external",
   "function spendOperatingCost(address to, uint256 usdcAmount, bytes32 memo) external",
-  "function setReferencePrice(uint256 newPriceUsdc) external",
   "function referencePriceUsdc() view returns (uint256)",
-  "function getHealth() view returns ((uint256 operatingReserve, uint256 operatingReserveFloor, uint256 investableSurplus, uint256 b20RawBalance, uint256 b20UiShares, uint256 collateralValueUsdc, uint256 debtUsdc, uint256 currentLtvBps, uint256 maxLtvBps, bool priceStale, bool creditFrozen))",
+  "function maxSlippageBps() view returns (uint256)",
+  "function getHealth() view returns ((uint256 operatingReserve, uint256 operatingReserveFloor, uint256 investableSurplus, uint256 b20RawBalance, uint256 b20UiShares, uint256 collateralValueUsdc, uint256 debtUsdc, uint256 currentLtvBps, uint256 maxLtvBps, uint256 referencePriceUsdc, uint256 oracleUpdatedAt, bool oracleStale, bool priceStale, bool creditFrozen))",
+  "function getPortfolio() view returns ((address asset, address oracle, string symbol, uint256 rawBalance, uint256 uiShares, uint256 collateralValueUsdc, uint256 impliedSharePriceUsdc, uint256 oracleUpdatedAt, bool oracleStale, bool multiplierStale, bool paused)[])",
   "error ReserveFloorProtected(uint256 requested, uint256 availableSurplus)",
   "error CreditFrozen()",
   "error B20TokenPaused()",
   "error B20PolicyBlocked(address account)",
+  "error InvalidOracleRound(address b20Asset)",
+  "error StaleOraclePrice(address b20Asset, uint256 updatedAt, uint256 maxOracleDelay)",
   "error StalePriceAfterMultiplierChange(uint256 anchorMultiplier, uint256 currentMultiplier)",
+  "error OracleRoundNotUpdated(uint80 anchorRoundId, uint80 currentRoundId)",
+  "error ExcessiveVenueSlippage(uint256 actualOut, uint256 minimumExpected)",
   "error CollateralLtvExceeded(uint256 projectedLtvBps, uint256 maxLtvBps)",
-]);
-
-const B20_HELPER_ABI = parseAbi([
-  "function isPaused(uint8 feature) view returns (bool)",
-  "function fromUIAmount(uint256 uiAmount) view returns (uint256)",
-  "function toUIAmount(uint256 rawAmount) view returns (uint256)",
 ]);
 
 const ERC20_BAL_ABI = parseAbi(["function balanceOf(address account) view returns (uint256)"]);
 
 const BPS = 10_000n;
-const SHARE_UNIT = 100_000_000n;
 
 export interface TreasuryHealthSerialized {
   operatingReserve: string;
@@ -52,6 +63,8 @@ export interface TreasuryHealthSerialized {
   currentLtvBps: number;
   maxLtvBps: number;
   referencePriceUsdc: string;
+  oracleUpdatedAt: number;
+  oracleStale: boolean;
   priceStale: boolean;
   creditFrozen: boolean;
 }
@@ -67,6 +80,22 @@ export interface TreasuryHealthView extends TreasuryHealthSerialized {
   referencePriceUsdcRaw: bigint;
 }
 
+export interface PortfolioAssetSerialized {
+  asset: Address;
+  oracle: Address;
+  symbol: string;
+  rawBalance: string;
+  uiShares: string;
+  collateralValueUsdc: string;
+  impliedSharePriceUsdc: string;
+  oracleUpdatedAt: number;
+  oracleStale: boolean;
+  multiplierStale: boolean;
+  paused: boolean;
+}
+
+export interface PortfolioAssetView extends PortfolioAssetSerialized, RegisteredVaultAsset {}
+
 export function serializeHealth(h: TreasuryHealthView): TreasuryHealthSerialized {
   return {
     operatingReserve: h.operatingReserve,
@@ -79,14 +108,33 @@ export function serializeHealth(h: TreasuryHealthView): TreasuryHealthSerialized
     currentLtvBps: h.currentLtvBps,
     maxLtvBps: h.maxLtvBps,
     referencePriceUsdc: h.referencePriceUsdc,
+    oracleUpdatedAt: h.oracleUpdatedAt,
+    oracleStale: h.oracleStale,
     priceStale: h.priceStale,
     creditFrozen: h.creditFrozen,
   };
 }
 
+export function serializePortfolio(items: readonly PortfolioAssetView[]): PortfolioAssetSerialized[] {
+  return items.map((p) => ({
+    asset: p.asset,
+    oracle: p.oracle,
+    symbol: p.symbol,
+    rawBalance: p.rawBalance,
+    uiShares: p.uiShares,
+    collateralValueUsdc: p.collateralValueUsdc,
+    impliedSharePriceUsdc: p.impliedSharePriceUsdc,
+    oracleUpdatedAt: p.oracleUpdatedAt,
+    oracleStale: p.oracleStale,
+    multiplierStale: p.multiplierStale,
+    paused: p.paused,
+  }));
+}
+
 export interface AgentActionRecord {
   action:
     | "sync_revenue"
+    | "sync_multiplier_anchor"
     | "repay_debt_from_surplus"
     | "deleverage_collateral"
     | "invest_overflow_b20"
@@ -95,6 +143,7 @@ export interface AgentActionRecord {
   txHash: Hex;
   amount: string;
   memo: Hex;
+  ticker?: string;
 }
 
 export interface AgentCycleReport {
@@ -102,6 +151,27 @@ export interface AgentCycleReport {
   beforeHealth: TreasuryHealthView;
   afterHealth: TreasuryHealthView;
   actions: AgentActionRecord[];
+  strategyDecision: StrategyDecision | null;
+}
+
+export interface AgentCycleSerialized {
+  builderCode: string;
+  actions: AgentActionRecord[];
+  beforeHealth: TreasuryHealthSerialized;
+  afterHealth: TreasuryHealthSerialized;
+  strategyDecision: StrategyDecisionSerialized | null;
+}
+
+export function serializeAgentCycle(cycle: AgentCycleReport): AgentCycleSerialized {
+  return {
+    builderCode: cycle.builderCode,
+    actions: cycle.actions,
+    beforeHealth: serializeHealth(cycle.beforeHealth),
+    afterHealth: serializeHealth(cycle.afterHealth),
+    strategyDecision: cycle.strategyDecision
+      ? serializeStrategyDecision(cycle.strategyDecision)
+      : null,
+  };
 }
 
 export interface NegativeProofResult {
@@ -119,6 +189,8 @@ export interface SpillwayAgentConfig {
   builderCode: string;
   dataSuffix: Hex;
   minOverflowInvestUsdc?: bigint;
+  fetchUniverseTelemetry?: () => Promise<B20TelemetryRecord[]>;
+  llmAdvisor?: LlmStrategyAdvisor;
 }
 
 export class SpillwayAgentController {
@@ -130,6 +202,8 @@ export class SpillwayAgentController {
   readonly builderCode: string;
   readonly dataSuffix: Hex;
   readonly minOverflowInvestUsdc: bigint;
+  readonly fetchUniverseTelemetry: () => Promise<B20TelemetryRecord[]>;
+  readonly llmAdvisor?: LlmStrategyAdvisor;
 
   constructor(cfg: SpillwayAgentConfig) {
     this.publicClient = cfg.publicClient;
@@ -140,21 +214,16 @@ export class SpillwayAgentController {
     this.builderCode = cfg.builderCode;
     this.dataSuffix = cfg.dataSuffix;
     this.minOverflowInvestUsdc = cfg.minOverflowInvestUsdc ?? 1_000_000n; // 1.00 USDC
+    this.fetchUniverseTelemetry = cfg.fetchUniverseTelemetry ?? fetchAllB20Telemetry;
+    this.llmAdvisor = cfg.llmAdvisor ?? createEnvLlmAdvisor();
   }
 
   async readHealth(): Promise<TreasuryHealthView> {
-    const [raw, refPrice] = await Promise.all([
-      this.publicClient.readContract({
-        address: this.treasuryAddress,
-        abi: TREASURY_ABI,
-        functionName: "getHealth",
-      }),
-      this.publicClient.readContract({
-        address: this.treasuryAddress,
-        abi: TREASURY_ABI,
-        functionName: "referencePriceUsdc",
-      }),
-    ]);
+    const raw = await this.publicClient.readContract({
+      address: this.treasuryAddress,
+      abi: TREASURY_ABI,
+      functionName: "getHealth",
+    });
 
     return {
       operatingReserve: formatUnits(raw.operatingReserve, 6),
@@ -166,7 +235,9 @@ export class SpillwayAgentController {
       debtUsdc: formatUnits(raw.debtUsdc, 6),
       currentLtvBps: Number(raw.currentLtvBps),
       maxLtvBps: Number(raw.maxLtvBps),
-      referencePriceUsdc: formatUnits(refPrice, 6),
+      referencePriceUsdc: formatUnits(raw.referencePriceUsdc, 6),
+      oracleUpdatedAt: Number(raw.oracleUpdatedAt),
+      oracleStale: raw.oracleStale,
       priceStale: raw.priceStale,
       creditFrozen: raw.creditFrozen,
       operatingReserveRaw: raw.operatingReserve,
@@ -176,11 +247,41 @@ export class SpillwayAgentController {
       b20UiSharesRaw: raw.b20UiShares,
       collateralValueUsdcRaw: raw.collateralValueUsdc,
       debtUsdcRaw: raw.debtUsdc,
-      referencePriceUsdcRaw: refPrice,
+      referencePriceUsdcRaw: raw.referencePriceUsdc,
     };
   }
 
-  async settleAndRebalance(memoLabel: string): Promise<AgentCycleReport> {
+  async readPortfolio(): Promise<PortfolioAssetView[]> {
+    const raw = await this.publicClient.readContract({
+      address: this.treasuryAddress,
+      abi: TREASURY_ABI,
+      functionName: "getPortfolio",
+    });
+
+    return raw.map((item) => ({
+      asset: item.asset,
+      oracle: item.oracle,
+      symbol: item.symbol,
+      rawBalance: formatUnits(item.rawBalance, 8),
+      uiShares: formatUnits(item.uiShares, 8),
+      collateralValueUsdc: formatUnits(item.collateralValueUsdc, 6),
+      impliedSharePriceUsdc: formatUnits(item.impliedSharePriceUsdc, 6),
+      oracleUpdatedAt: Number(item.oracleUpdatedAt),
+      oracleStale: item.oracleStale,
+      multiplierStale: item.multiplierStale,
+      paused: item.paused,
+      rawBalanceRaw: item.rawBalance,
+      uiSharesRaw: item.uiShares,
+      collateralValueUsdcRaw: item.collateralValueUsdc,
+      impliedSharePriceUsdcRaw: item.impliedSharePriceUsdc,
+    }));
+  }
+
+  async settleAndRebalance(
+    memoLabel: string,
+    preferredTicker?: string,
+    preloadedUniverse?: readonly B20TelemetryRecord[],
+  ): Promise<AgentCycleReport> {
     const beforeHealth = await this.readHealth();
     const actions: AgentActionRecord[] = [];
     const memo = keccak256(stringToHex(memoLabel));
@@ -205,14 +306,9 @@ export class SpillwayAgentController {
     }
 
     let current = await this.readHealth();
-    const b20Paused = await this.publicClient.readContract({
-      address: this.b20Address,
-      abi: B20_HELPER_ABI,
-      functionName: "isPaused",
-      args: [0],
-    });
+    let portfolio = await this.readPortfolio();
 
-    // Defensive debt repayment & collateral deleverage when LTV >= maxLtvBps
+    // Defensive debt repayment & multi-asset collateral deleverage when LTV >= maxLtvBps
     if (current.debtUsdcRaw > 0n && BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps)) {
       if (current.investableSurplusRaw > 0n) {
         const repayTarget =
@@ -230,28 +326,45 @@ export class SpillwayAgentController {
       }
 
       if (
-        !b20Paused &&
         current.debtUsdcRaw > 0n &&
-        BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps) &&
-        !current.priceStale &&
-        current.b20RawBalanceRaw > 0n
+        BigInt(current.currentLtvBps) >= BigInt(current.maxLtvBps)
       ) {
-        const rawToUnwind = this.computeDeleverageRaw(current);
-        if (rawToUnwind > 0n) {
-          const uiUnwind = await this.publicClient.readContract({
-            address: this.b20Address,
-            abi: B20_HELPER_ABI,
-            functionName: "toUIAmount",
-            args: [rawToUnwind],
-          });
-          const projectedProceeds = (uiUnwind * current.referencePriceUsdcRaw) / SHARE_UNIT;
-          if (projectedProceeds > 0n) {
-            const txHash = await this.sendAttributed("deleverageB20", [rawToUnwind, memo]);
+        const unwindable = portfolio
+          .filter(
+            (p) => !p.paused && !p.oracleStale && !p.multiplierStale && p.rawBalanceRaw > 0n && p.collateralValueUsdcRaw > 0n,
+          )
+          .sort((a, b) => (b.collateralValueUsdcRaw > a.collateralValueUsdcRaw ? 1 : -1));
+
+        for (const pos of unwindable) {
+          if (
+            current.debtUsdcRaw === 0n ||
+            BigInt(current.currentLtvBps) < BigInt(current.maxLtvBps)
+          ) {
+            break;
+          }
+          const targetProceeds = this.computeTargetDeleverageProceeds(current);
+          if (targetProceeds === 0n) break;
+
+          const rawToUnwind =
+            targetProceeds >= pos.collateralValueUsdcRaw
+              ? pos.rawBalanceRaw
+              : (targetProceeds * pos.rawBalanceRaw + pos.collateralValueUsdcRaw - 1n) /
+                pos.collateralValueUsdcRaw;
+          const clampedRaw = rawToUnwind > pos.rawBalanceRaw ? pos.rawBalanceRaw : rawToUnwind;
+
+          if (clampedRaw > 0n) {
+            const txHash = await this.sendAttributed("deleverageAsset", [
+              pos.asset,
+              clampedRaw,
+              0n,
+              memo,
+            ]);
             actions.push({
               action: "deleverage_collateral",
               txHash,
-              amount: `${formatUnits(rawToUnwind, 8)} B20`,
+              amount: `${formatUnits(clampedRaw, 8)} ${pos.symbol}`,
               memo,
+              ticker: pos.symbol,
             });
             current = await this.readHealth();
           }
@@ -259,40 +372,56 @@ export class SpillwayAgentController {
       }
     }
 
-    // Invest overflow above Operating Reserve floor when healthy
-    if (
-      !b20Paused &&
-      !current.creditFrozen &&
-      current.operatingReserveRaw >= current.operatingReserveFloorRaw &&
-      current.investableSurplusRaw >= this.minOverflowInvestUsdc
-    ) {
-      const expectedUi =
-        (current.investableSurplusRaw * SHARE_UNIT) / current.referencePriceUsdcRaw;
-      const expectedRaw =
-        expectedUi > 0n
-          ? await this.publicClient.readContract({
-              address: this.b20Address,
-              abi: B20_HELPER_ABI,
-              functionName: "fromUIAmount",
-              args: [expectedUi],
-            })
-          : 0n;
-
-      if (expectedRaw > 0n) {
-        const minRawAmount = (expectedRaw * 99n) / 100n || 1n;
-        const spent = current.investableSurplusRaw;
-        const txHash = await this.sendAttributed("investOverflow", [spent, minRawAmount, memo]);
-        actions.push({
-          action: "invest_overflow_b20",
-          txHash,
-          amount: `${formatUnits(spent, 6)} USDC`,
-          memo,
-        });
+    // Multi-asset strategy decision & intel-gated overflow sizing
+    let universe: readonly B20TelemetryRecord[] = preloadedUniverse ?? [];
+    if (universe.length === 0) {
+      try {
+        universe = await this.fetchUniverseTelemetry();
+      } catch {
+        universe = [];
       }
     }
 
+    portfolio = await this.readPortfolio();
+    const strategyDecision = await decideOverflowStrategy({
+      universe,
+      registeredAssets: portfolio,
+      investableSurplusRaw: current.investableSurplusRaw,
+      currentLtvBps: current.currentLtvBps,
+      creditFrozen: current.creditFrozen,
+      preferredTicker,
+      llmAdvisor: this.llmAdvisor,
+    });
+
+    if (
+      !current.creditFrozen &&
+      current.operatingReserveRaw >= current.operatingReserveFloorRaw &&
+      strategyDecision.selectedB20Address &&
+      strategyDecision.plannedSpendUsdcRaw >= this.minOverflowInvestUsdc
+    ) {
+      const txHash = await this.sendAttributed("investOverflowAsset", [
+        strategyDecision.selectedB20Address,
+        strategyDecision.plannedSpendUsdcRaw,
+        1n,
+        memo,
+      ]);
+      actions.push({
+        action: "invest_overflow_b20",
+        txHash,
+        amount: `${formatUnits(strategyDecision.plannedSpendUsdcRaw, 6)} USDC -> ${strategyDecision.selectedTicker}`,
+        memo,
+        ticker: strategyDecision.selectedTicker ?? undefined,
+      });
+    }
+
     const afterHealth = await this.readHealth();
-    return { builderCode: this.builderCode, beforeHealth, afterHealth, actions };
+    return {
+      builderCode: this.builderCode,
+      beforeHealth,
+      afterHealth,
+      actions,
+      strategyDecision,
+    };
   }
 
   async ensureWorkingCapital(
@@ -306,7 +435,6 @@ export class SpillwayAgentController {
     if (health.collateralValueUsdcRaw === 0n) {
       return null;
     }
-    // Strictly below maxLtvBps under contract's ceilDiv(debt * BPS, colVal) < maxLtvBps
     const safeMaxDebt =
       (health.collateralValueUsdcRaw * (BigInt(health.maxLtvBps) - 1n)) / BPS;
     if (safeMaxDebt <= health.debtUsdcRaw) {
@@ -365,7 +493,7 @@ export class SpillwayAgentController {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const match = msg.match(
-        /ReserveFloorProtected|CreditFrozen|B20TokenPaused|B20PolicyBlocked|StalePriceAfterMultiplierChange/,
+        /ReserveFloorProtected|CreditFrozen|B20TokenPaused|B20PolicyBlocked|StaleOraclePrice|InvalidOracleRound|StalePriceAfterMultiplierChange|ExcessiveVenueSlippage/,
       );
       return {
         reverted: true,
@@ -375,29 +503,25 @@ export class SpillwayAgentController {
     }
   }
 
-  private computeDeleverageRaw(health: TreasuryHealthView): bigint {
+  private computeTargetDeleverageProceeds(health: TreasuryHealthView): bigint {
     if (health.collateralValueUsdcRaw === 0n) return 0n;
     const targetLtv = (BigInt(health.maxLtvBps) * 2n) / 3n;
     const numerator = health.debtUsdcRaw * BPS - targetLtv * health.collateralValueUsdcRaw;
     if (numerator <= 0n) return 0n;
     const denom = BPS - targetLtv;
-    const targetProceeds = (numerator + denom - 1n) / denom;
-    if (targetProceeds >= health.collateralValueUsdcRaw) {
-      return health.b20RawBalanceRaw;
-    }
-    const rawNeeded =
-      (targetProceeds * health.b20RawBalanceRaw + health.collateralValueUsdcRaw - 1n) /
-      health.collateralValueUsdcRaw;
-    return rawNeeded > health.b20RawBalanceRaw ? health.b20RawBalanceRaw : rawNeeded;
+    return (numerator + denom - 1n) / denom;
   }
 
   private async sendAttributed(
     functionName:
       | "syncUnallocatedRevenue"
+      | "syncMultiplierAnchor"
       | "investOverflow"
+      | "investOverflowAsset"
       | "drawWorkingCapital"
       | "repayDebt"
       | "deleverageB20"
+      | "deleverageAsset"
       | "spendOperatingCost",
     args: readonly unknown[],
   ): Promise<Hex> {

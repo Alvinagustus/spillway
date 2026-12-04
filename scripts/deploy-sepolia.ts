@@ -201,7 +201,7 @@ async function main() {
   console.log(`POLICY_REGISTRY_ADDRESS=${registry.address}`);
   console.log(`BASE_REFERENCE_PRICE_USDC=${nvdaLive.impliedSharePriceUsdc6}`);
   console.log(`BASE_BUILDER_CODE=${builderCode}`);
-  console.log(`INTEL_PRICE_USDC=5000000`);
+  console.log(`INTEL_PRICE_USDC=100000`);
 }
 
 main().catch((err) => {

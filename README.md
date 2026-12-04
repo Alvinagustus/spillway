@@ -88,7 +88,11 @@ Before investing overflow, `SpillwayAgentController` reads all 10 live Base Main
 | `GET /api/health` | Runtime & network readiness | `200` JSON |
 | `GET /api/telemetry` | **Free `PUBLIC_SUMMARY`** (10-asset display board; strips atomic execution fields) | `200` JSON (`s-maxage=15`), `502` on RPC error |
 | `GET /api/treasury` | Live Base Sepolia `getHealth()`, multi-asset `getPortfolio()`, oracle/venue addresses & recent tx hashes | `200` JSON (`no-store`), `503` if unconfigured |
-| `GET /api/intel/:ticker` | **Paid `$5` x402 v2 `PAID_EXECUTION_INTEL_V2`** (atomic `multiplierWad`/slippage execution params, 10-asset relative ranking + rotation advice, 5-scenario `-10%..-50%` LTV stress matrix, verifiable **EIP-191 signed attestation**, and live `agentCycle`) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (US blocked via `x-vercel-ip-country`), `502` (pre-settle outage) |
+| `GET /api/intel/:ticker` | **Paid `$0.10 USDC` x402 v2 `PAID_EXECUTION_INTEL_V2`** (atomic `multiplierWad`/slippage execution params, 10-asset relative ranking + rotation advice, 5-scenario `-10%..-50%` LTV stress matrix, verifiable **EIP-191 signed attestation**, and seller `agentCycle` telemetry) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (US blocked via `x-vercel-ip-country`), `502` (pre-settle outage) |
+
+### What Buyer Agents Pay `$0.10` For vs. Seller Treasury Flywheel
+- **Buyer Agent Product (What you get for `$0.10 USDC`):** Objective, ticker-specific execution intelligence (`executionParams`, `crossAssetRanking`, `ltvStressMatrix`, and cryptographic `attestation` signed via EIP-191) scored against a `0` baseline LTV—completely independent of Spillway's own treasury balance.
+- **Seller Treasury Side-Effect (`agentCycle`):** Every `$0.10 USDC` EIP-3009 payment settles directly into `SpillwayTreasury`, triggering Spillway's seller-side reserve-first waterfall (`operatingReserve` → debt repayment → B20 overflow purchase).
 | `GET /.well-known/agent.json` | A2A Agent Discovery Manifest | `200` JSON (`x402/v2`, `ERC-8021`, `supportedTickers`) |
 | `POST /api/demo/action` | Rate-limited Interactive Judge Console actions | `200`, `400`, `401` (optional token), `409` (no LTV headroom), `429` (`Retry-After`), `451` (US blocked) |
 
@@ -164,7 +168,7 @@ npm run deploy:sepolia
 ```
 
 ### Vercel Environment Variables
-* **Public / Contract Config:** `CHAIN_ID=84532`, `BASE_SEPOLIA_RPC_URL`, `TREASURY_ADDRESS`, `USDC_ADDRESS`, `B20_ADDRESS`, `B20_SNDK_ADDRESS`, `B20_TSLA_ADDRESS`, `NAV_ORACLE_ADDRESS`, `VENUE_ADDRESS`, `POLICY_REGISTRY_ADDRESS`, `BASE_REFERENCE_PRICE_USDC`, `BASE_BUILDER_CODE`, `INTEL_PRICE_USDC=5000000`
+* **Public / Contract Config:** `CHAIN_ID=84532`, `BASE_SEPOLIA_RPC_URL`, `TREASURY_ADDRESS`, `USDC_ADDRESS`, `B20_ADDRESS`, `B20_SNDK_ADDRESS`, `B20_TSLA_ADDRESS`, `NAV_ORACLE_ADDRESS`, `VENUE_ADDRESS`, `POLICY_REGISTRY_ADDRESS`, `BASE_REFERENCE_PRICE_USDC`, `BASE_BUILDER_CODE`, `INTEL_PRICE_USDC=100000`
 * **Server-Only Secrets:** `AGENT_PRIVATE_KEY`, `FACILITATOR_PRIVATE_KEY`, `DEPLOYER_PRIVATE_KEY`, `DEMO_PAYER_PRIVATE_KEY`, optional `DEMO_ACTION_TOKEN`, optional `STRATEGIST_LLM_BASE_URL` / `STRATEGIST_LLM_API_KEY` / `STRATEGIST_LLM_MODEL`
 
 ---

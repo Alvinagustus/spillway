@@ -110,7 +110,7 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
     dataSuffix: attribution.dataSuffix,
   });
 
-  const intelPriceUsdcAtomic = process.env.INTEL_PRICE_USDC?.trim() || "5000000"; // 5.00 USDC
+  const intelPriceUsdcAtomic = process.env.INTEL_PRICE_USDC?.trim() || "100000"; // 0.10 USDC
   const demoVendorAddress =
     readAddress("DEMO_VENDOR_ADDRESS") ?? ("0x000000000000000000000000000000000000dEaD" as Address);
 

@@ -67,7 +67,7 @@ export function AgentControlDesk({
         >
           {busyAction === "buy_intel_x402"
             ? "Settling EIP-3009 x402…"
-            : `Buy ${selectedTicker} Intel via x402 (5 USDC)`}
+            : `Buy ${selectedTicker} Intel via x402 (0.10 USDC)`}
         </button>
 
         <div className="btn-pair">
@@ -75,9 +75,9 @@ export function AgentControlDesk({
             type="button"
             className="btn-ticket"
             disabled={busyAction !== null}
-            onClick={() => onRunAction("spend_operating_cost", { amountUsdc: "5" })}
+            onClick={() => onRunAction("spend_operating_cost", { amountUsdc: "0.25" })}
           >
-            {busyAction === "spend_operating_cost" ? "Paying…" : "Pay Server Cost (5 USDC)"}
+            {busyAction === "spend_operating_cost" ? "Paying…" : "Pay Server Cost (0.25 USDC)"}
           </button>
           <button
             type="button"
@@ -131,7 +131,7 @@ export function AgentControlDesk({
 
       {lastIntelJson && (
         <div style={{ marginTop: 16 }}>
-          <div className="field-label">Latest Paid x402 Intelligence Payload</div>
+          <div className="field-label">Buyer Intelligence Payload (Received via x402)</div>
           <pre className="ticket-code" style={{ maxHeight: 200 }}>
             {lastIntelJson}
           </pre>

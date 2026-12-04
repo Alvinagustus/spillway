@@ -15,7 +15,7 @@ export async function GET(request: Request) {
       chainId: Number(process.env.CHAIN_ID || "84532"),
       telemetryChainId: 8453,
       treasuryAddress: process.env.TREASURY_ADDRESS?.trim() || null,
-      priceUsdcAtomic: process.env.INTEL_PRICE_USDC?.trim() || "5000000",
+      priceUsdcAtomic: process.env.INTEL_PRICE_USDC?.trim() || "100000",
       supportedTickers: B20_MAINNET_ASSETS.map((a) => a.ticker),
       endpoints: {
         paidIntel: `${origin}/api/intel/{ticker}`,

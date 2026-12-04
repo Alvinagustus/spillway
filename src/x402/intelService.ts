@@ -11,6 +11,7 @@ import { toClientEvmSigner, toFacilitatorEvmSigner } from "@x402/evm";
 import { registerExactEvmScheme as registerClientExactEvm } from "@x402/evm/exact/client";
 import { registerExactEvmScheme as registerFacilitatorExactEvm } from "@x402/evm/exact/facilitator";
 import {
+  formatUnits,
   keccak256,
   stringToHex,
   verifyMessage,
@@ -497,18 +498,12 @@ export async function handlePaidIntelRequest(
     console.error("Post-settlement agent rebalance failed:", err);
   }
 
-  const scoredUniverse = scoreB20Universe(
-    universe,
-    agentCycle?.afterHealth.currentLtvBps ?? 0,
-  );
+  // Score buyer intelligence objectively against 0 baseline LTV (independent of Spillway's seller treasury debt)
+  const scoredUniverse = scoreB20Universe(universe, 0);
   const crossAssetRanking = buildCrossAssetRanking(telemetry, scoredUniverse);
   const selfCandidate =
     scoredUniverse.find((c) => c.ticker.toUpperCase() === asset.ticker.toUpperCase()) ?? null;
-  const regimeGate = classifyRegime(
-    selfCandidate,
-    agentCycle?.afterHealth.currentLtvBps ?? 0,
-    false,
-  );
+  const regimeGate = classifyRegime(selfCandidate, 0, false);
   const executionParams = buildExecutionParams(telemetry, regimeGate.maxAllocationBps);
   const ltvStressMatrix = buildLtvStressMatrix();
   const riskSummary = summarizeRisk(telemetry);
@@ -547,6 +542,7 @@ export async function handlePaidIntelRequest(
       tier: "PAID_EXECUTION_INTEL_V2",
       chainId: ctx.chainId,
       ticker: asset.ticker,
+      priceUsdc: formatUnits(BigInt(ctx.priceUsdcAtomic), 6),
       telemetry,
       riskSummary,
       executionParams,

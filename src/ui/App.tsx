@@ -94,8 +94,8 @@ export function App() {
         }
 
         if (action === "buy_intel_x402" && data.result) {
-          setLastIntelJson(JSON.stringify(data.result, null, 2));
-          const cycle = data.result.agentCycle;
+          const { agentCycle: cycle, ...buyerIntel } = data.result;
+          setLastIntelJson(JSON.stringify(buyerIntel, null, 2));
           if (cycle?.strategyDecision) {
             const dec = cycle.strategyDecision;
             pushTrace({
@@ -270,7 +270,7 @@ export function App() {
               <h3 className="how-step-title">Monetize B20 intel via x402</h3>
               <p className="how-step-body">
                 Clients request <code>/api/intel/:ticker</code>, receive HTTP 402, and settle
-                5 USDC via EIP-3009 directly into <code>SpillwayTreasury</code>.
+                0.10 USDC via EIP-3009 directly into <code>SpillwayTreasury</code>.
               </p>
             </div>
             <div>

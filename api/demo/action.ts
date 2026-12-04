@@ -77,7 +77,7 @@ function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
   const input = (raw === undefined ? fallback : String(raw)).trim();
   if (!/^\d+(\.\d{1,6})?$/.test(input)) return null;
   const num = Number(input);
-  if (!Number.isFinite(num) || num < 1 || num > 25) return null;
+  if (!Number.isFinite(num) || num < 0.05 || num > 25) return null;
   return parseUnits(input, 6);
 }
 
@@ -158,10 +158,10 @@ export async function executeDemoAction(
   }
 
   if (action === "spend_operating_cost") {
-    const amount = parseBoundedDemoUsdc(body.amountUsdc, "5");
+    const amount = parseBoundedDemoUsdc(body.amountUsdc, "0.25");
     if (amount === null) {
       return Response.json(
-        { error: "amountUsdc must be between 1 and 25 USDC" },
+        { error: "amountUsdc must be between 0.05 and 25 USDC" },
         { status: 400 },
       );
     }
@@ -207,7 +207,7 @@ export async function executeDemoAction(
     const amount = parseBoundedDemoUsdc(body.amountUsdc, "10");
     if (amount === null) {
       return Response.json(
-        { error: "amountUsdc must be between 1 and 25 USDC" },
+        { error: "amountUsdc must be between 0.05 and 25 USDC" },
         { status: 400 },
       );
     }

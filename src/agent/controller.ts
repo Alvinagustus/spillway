@@ -213,7 +213,7 @@ export class SpillwayAgentController {
     this.b20Address = cfg.b20Address;
     this.builderCode = cfg.builderCode;
     this.dataSuffix = cfg.dataSuffix;
-    this.minOverflowInvestUsdc = cfg.minOverflowInvestUsdc ?? 1_000_000n; // 1.00 USDC
+    this.minOverflowInvestUsdc = cfg.minOverflowInvestUsdc ?? 50_000n; // 0.05 USDC
     this.fetchUniverseTelemetry = cfg.fetchUniverseTelemetry ?? fetchAllB20Telemetry;
     this.llmAdvisor = cfg.llmAdvisor ?? createEnvLlmAdvisor();
   }

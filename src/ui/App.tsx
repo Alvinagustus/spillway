@@ -446,13 +446,29 @@ export function App() {
                 <span>Can an AI/LLM model replace the deterministic controller?</span>
                 <span className="num">+</span>
               </summary>
-              <p className="faq-answer">
-                Yes — and Spillway is completely framework-agnostic. The deterministic controller
-                keeps hackathon runs reproducible, while you can plug in any AI strategist (Coinbase
-                AgentKit, Gemini/OpenAI/Anthropic SDKs, LangGraph, ElizaOS, Vercel AI SDK, or a
-                custom Node/Python agent) and <code>SpillwayTreasury.sol</code> enforces hard
-                reserve, LTV, and pause invariants onchain.
-              </p>
+              <div className="faq-answer">
+                <p style={{ marginTop: 0 }}>
+                  Yes — and Spillway is completely framework-agnostic. The live public desk runs our
+                  multi-asset <code>quant-v2</code> strategist for zero-key reproducibility, while
+                  any OpenAI-compatible LLM or agent framework (Coinbase AgentKit, Gemini/OpenAI/Anthropic
+                  SDKs, LangGraph, ElizaOS, Vercel AI SDK, or custom Node/Python) plugs directly in
+                  via <code>npm run demo:ai</code>. Unsafe or over-aggressive LLM proposals are
+                  hard-clamped in <code>decideOverflowStrategy()</code> (<code>llmClamped: true</code>)
+                  and bounded onchain by <code>SpillwayTreasury.sol</code>.
+                </p>
+                <div className="field-label" style={{ marginTop: 12 }}>
+                  Verified Live Output (npm run demo:ai vs. Base Mainnet B20)
+                </div>
+                <pre className="ticket-code" style={{ maxHeight: 220 }}>{`{
+  "mode": "llm-clamped-v2",
+  "regime": "AGGRESSIVE_ACCUMULATE",
+  "selectedTicker": "NVDAc",
+  "allocationBps": 10000,
+  "plannedSpendUsdc": "100",
+  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest candidate score (98) with LIVE NAV and a recent 342s age. SNDKc is also LIVE (94), while TSLAc is OFF_HOURS_HOLD.",
+  "llmClamped": false
+}`}</pre>
+              </div>
             </details>
           </div>
         </div>

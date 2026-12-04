@@ -1,10 +1,13 @@
 import { metric } from "@vercel/functions";
-import { parseAbiItem } from "viem";
+import { createPublicClient, http, parseAbiItem } from "viem";
+import { baseSepolia } from "viem/chains";
 import { serializeHealth, serializePortfolio } from "../src/agent/controller.js";
 import { NON_US_DISCLOSURE } from "../src/compliance/gate.js";
 import { maybeAutoHealSepoliaOracles } from "../src/server/oracleKeeper.js";
 import { loadSpillwayRuntime } from "../src/server/runtime.js";
 import { sanitizePublicError } from "../src/server/sanitizeError.js";
+
+const SEPOLIA_LOGS_FALLBACK_RPC = "https://base-sepolia-rpc.publicnode.com";
 
 const REVENUE_ROUTED_EVENT = parseAbiItem(
   "event RevenueRouted(uint256 indexed totalAmount, uint256 toReserve, uint256 toDebtRepayment, uint256 toSurplus, bytes32 indexed memo)",
@@ -30,36 +33,30 @@ export async function GET() {
     let latestTxHashes: (`0x${string}` | null)[] = [];
 
     try {
-      const latestBlock = await runtime.publicClient.getBlockNumber();
-      const chunkSpan = 9_500n;
-      const allRevenueLogs = [];
-      const allInvestLogs = [];
-      let cursor = latestBlock;
+      const logClient =
+        runtime.chainId === 84532 && runtime.rpcUrl.includes("sepolia.base.org")
+          ? createPublicClient({
+              chain: baseSepolia,
+              transport: http(SEPOLIA_LOGS_FALLBACK_RPC, { timeout: 10_000 }),
+            })
+          : runtime.publicClient;
 
-      // Scan up to 5 chunks (~47,500 Base Sepolia blocks ≈ 26 hours) while respecting 10k-block RPC limits
-      for (let i = 0; i < 5 && cursor > 0n; i++) {
-        const fromBlock = cursor > chunkSpan ? cursor - chunkSpan + 1n : 0n;
-        const [revChunk, invChunk] = await Promise.all([
-          runtime.publicClient.getLogs({
-            address: runtime.treasuryAddress,
-            event: REVENUE_ROUTED_EVENT,
-            fromBlock,
-            toBlock: cursor,
-          }),
-          runtime.publicClient.getLogs({
-            address: runtime.treasuryAddress,
-            event: OVERFLOW_INVESTED_EVENT,
-            fromBlock,
-            toBlock: cursor,
-          }),
-        ]);
-        allRevenueLogs.push(...revChunk);
-        allInvestLogs.push(...invChunk);
-        if (allRevenueLogs.length + allInvestLogs.length >= 6 || fromBlock === 0n) {
-          break;
-        }
-        cursor = fromBlock - 1n;
-      }
+      const latestBlock = await logClient.getBlockNumber();
+      const fromBlock = latestBlock > 45_000n ? latestBlock - 45_000n : 0n;
+      const [allRevenueLogs, allInvestLogs] = await Promise.all([
+        logClient.getLogs({
+          address: runtime.treasuryAddress,
+          event: REVENUE_ROUTED_EVENT,
+          fromBlock,
+          toBlock: latestBlock,
+        }),
+        logClient.getLogs({
+          address: runtime.treasuryAddress,
+          event: OVERFLOW_INVESTED_EVENT,
+          fromBlock,
+          toBlock: latestBlock,
+        }),
+      ]);
 
       revenueRoutedCount = allRevenueLogs.length;
       overflowInvestedCount = allInvestLogs.length;

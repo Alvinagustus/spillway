@@ -377,7 +377,7 @@ export function App() {
                     {treasury.treasuryAddress.slice(0, 10)}…{treasury.treasuryAddress.slice(-8)} ↗
                   </a>
                 ) : (
-                  "0x838dde3e…2a89"
+                  "0x9fb291d1…86a2"
                 )}
               </div>
             </div>
@@ -414,7 +414,13 @@ export function App() {
                 <code>investableSurplus</code>. Calling <code>investOverflow()</code> while
                 surplus is below the requested amount reverts onchain with{" "}
                 <code>ReserveFloorProtected</code>, making operating cash mathematically
-                untouchable by stock purchases.
+                untouchable by stock purchases. Furthermore, because Chainlink equity NAV feeds
+                stop updating on weekends and market holidays, after more than 24 hours (
+                <code>maxOracleDelay = 86,400s</code>) the contract intentionally freezes all B20
+                purchases, new credit draws, and collateral deleveraging onchain (
+                <code>StaleOraclePrice</code>) — which is why funding the locked USDC{" "}
+                <code>operatingReserve</code> floor first is mandatory so weekend compute, RPC, and
+                API bills keep getting paid while stock rails are frozen.
               </p>
             </details>
             <details className="faq-item">
@@ -457,15 +463,15 @@ export function App() {
                   and bounded onchain by <code>SpillwayTreasury.sol</code>.
                 </p>
                 <div className="field-label" style={{ marginTop: 12 }}>
-                  Verified Onchain AI Execution ($0.10 x402 → TSLAc on Base Sepolia)
+                  Verified Onchain AI Execution ($0.10 x402 → NVDAc on Base Sepolia v3)
                 </div>
                 <pre className="ticket-code" style={{ maxHeight: 240 }}>{`{
   "mode": "llm-clamped-v2",
   "regime": "AGGRESSIVE_ACCUMULATE",
-  "selectedTicker": "TSLAc",
+  "selectedTicker": "NVDAc",
   "allocationBps": 10000,
-  "plannedSpendUsdc": "0.100001",
-  "rationale": "LLM advisor selected TSLAc @ 100% (AGGRESSIVE_ACCUMULATE): TSLAc has a near-top score (97), LIVE NAV, and no corporate action risk, making it the cleanest deployment of the small surplus despite NVDAc's marginally higher score.",
+  "plannedSpendUsdc": "0.100002",
+  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest score (100), live NAV, and a fresh 132s quote; SNDKc is close but lower-scored, while TSLAc is stale at 2156s.",
   "llmClamped": false,
   "erc8021BuilderCode": "bc_p16u0hwo"
 }`}</pre>
@@ -473,29 +479,29 @@ export function App() {
                   Onchain BaseScan Proofs:{" "}
                   <a
                     className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0xa1c2dafbbf6088d25e33e0efda4be419f6289a7f296e1869ae2cecd20edc82d4"
+                    href="https://sepolia.basescan.org/tx/0x72920adbe367a937b92ad4b8bd3618f59fe03248610fd761f18be844552c17b7"
                     target="_blank"
                     rel="noreferrer"
                   >
-                    x402 Settlement (0xa1c2…82d4) ↗
+                    x402 Settlement (0x7292…17b7) ↗
                   </a>{" "}
                   ·{" "}
                   <a
                     className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0x6a79ddbb064288cb33e20d89e09068e077607ddcaba5f42f2955cade81d9db44"
+                    href="https://sepolia.basescan.org/tx/0x716e90515e62ba0aa570f4a51303ac1b515e21fe51bd24b628b6ebd3c99442e8"
                     target="_blank"
                     rel="noreferrer"
                   >
-                    syncRevenue (0x6a79…db44) ↗
+                    syncRevenue (0x716e…42e8) ↗
                   </a>{" "}
                   ·{" "}
                   <a
                     className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0xf79e3127866c2417ffde4bf30c987d015496d38db691191e0058833ab1722695"
+                    href="https://sepolia.basescan.org/tx/0x8b4a2ebb59d470b3b0ac9333f08594397d41dabb8a168762cb0bc3ca2e9b4d57"
                     target="_blank"
                     rel="noreferrer"
                   >
-                    investOverflow TSLAc (0xf79e…2695) ↗
+                    investOverflow NVDAc (0x8b4a…4d57) ↗
                   </a>
                 </p>
               </div>
@@ -507,10 +513,14 @@ export function App() {
               </summary>
               <p className="faq-answer">
                 Spillway is currently limited to <strong>Base Sepolia Testnet</strong> for the
-                hackathon using <code>MockUSDC</code>, <code>B20SpecToken</code>,{" "}
-                <code>ChainlinkNavFeedMock</code>, and <code>RfqLiquidityVenue</code> (while reading
-                live market data from Base Mainnet), with operating-cost payouts routed to the
-                operator&apos;s billing wallet. Moving to Base Mainnet production requires: (1)
+                hackathon using <code>MockUSDC</code> (with public <code>claimFaucet()</code> for
+                external x402 testers), <code>B20SpecToken</code>,{" "}
+                <code>ChainlinkNavFeedMock</code> (auto-restoring simulated crashes after 5 minutes
+                or via <em>Reset / Sync Live Oracle</em>), and <code>RfqLiquidityVenue</code>{" "}
+                (while reading live market data from Base Mainnet), with operating-cost payouts
+                routed to the operator&apos;s billing wallet and paid x402 outputs emitting
+                machine-only treasury gate signals (<code>ALLOCATE / WAIT / TRIM / BLOCK</code>,
+                never human investment advice). Moving to Base Mainnet production requires: (1)
                 wiring native B20 precompiles + Chainlink&apos;s Base L2 Sequencer Uptime Feed with a
                 grace period, (2) replacing <code>RfqLiquidityVenue</code> with a DEX{" "}
                 <code>IB20ExecutionVenue</code> adapter and real pool-depth liquidity metrics, (3)
@@ -539,7 +549,7 @@ export function App() {
                 A2A Agent Card
               </a>
               <a
-                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0x838dde3e1f707e07a151b9409bff893c225e2a89"}`}
+                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0x9fb291d18da431fbfd133fa4d762e9a714c686a2"}`}
                 target="_blank"
                 rel="noreferrer"
               >

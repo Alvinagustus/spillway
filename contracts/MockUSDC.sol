@@ -22,9 +22,13 @@ contract MockUSDC {
     uint256 private constant SECP256K1_HALF_N =
         0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
 
+    uint256 public constant FAUCET_AMOUNT = 10_000_000; // 10 USDC (100 paid x402 calls)
+    uint256 public constant FAUCET_COOLDOWN = 1 hours;
+
     uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
+    mapping(address => uint256) public lastFaucetClaim;
     mapping(address => mapping(bytes32 => bool)) private _authorizationStates;
 
     event Transfer(address indexed from, address indexed to, uint256 value);
@@ -32,6 +36,7 @@ contract MockUSDC {
     event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
 
     error OnlyOwner();
+    error FaucetCooldownActive(uint256 nextClaimAt);
 
     constructor() {
         owner = msg.sender;
@@ -60,6 +65,21 @@ contract MockUSDC {
         totalSupply += amount;
         balanceOf[to] += amount;
         emit Transfer(address(0), to, amount);
+    }
+
+    /**
+     * @notice Rate-limited Base Sepolia public faucet (10 USDC per hour) so external agents
+     *         and judges can test x402 EIP-3009 stock intelligence settlement directly.
+     */
+    function claimFaucet() external {
+        uint256 lastClaim = lastFaucetClaim[msg.sender];
+        if (lastClaim != 0 && block.timestamp < lastClaim + FAUCET_COOLDOWN) {
+            revert FaucetCooldownActive(lastClaim + FAUCET_COOLDOWN);
+        }
+        lastFaucetClaim[msg.sender] = block.timestamp;
+        totalSupply += FAUCET_AMOUNT;
+        balanceOf[msg.sender] += FAUCET_AMOUNT;
+        emit Transfer(address(0), msg.sender, FAUCET_AMOUNT);
     }
 
     function approve(address spender, uint256 amount) external returns (bool) {

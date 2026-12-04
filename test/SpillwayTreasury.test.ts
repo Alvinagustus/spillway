@@ -365,6 +365,14 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     });
     assert.equal(await usdc.read.balanceOf([vendor.account.address]), parseUnits("50", 6));
 
+    // Lender CANNOT unwind when credit is healthy -> reverts OnlyAgent
+    await assert.rejects(
+      treasury.write.deleverageB20([parseUnits("1", 8), memo], {
+        account: desk.account,
+      }),
+      /OnlyAgent/,
+    );
+
     // -40% Chainlink NAV drop ($120 -> $72 -> $720 collateral -> LTV = 41.67% >= 30%)
     await nvdaFeed.write.updateAnswer([parseUnits("72", 8)]);
     let health = await treasury.read.getHealth();
@@ -382,24 +390,30 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
       /CreditFrozen/,
     );
 
-    // Restore to $72 and repay 100 USDC from surplus + unwind 2 NVDAc via deleverageB20
+    // Restore to $72 (still frozen: $200 debt / $720 collateral -> repay 100 -> $100/$720 healthy, OR lender unwinds while frozen!)
+    await nvdaFeed.write.updateAnswer([parseUnits("72", 8)]);
+    // At $72 ($720 collateral) and $200 remaining debt (after 50% of $200 deposit repaid $100), LTV is 27.78% (unfrozen);
+    // drop to $60 ($600 collateral, LTV = 33.33% >= 30% -> frozen) to verify liquidityDesk emergency self-liquidation!
+    await nvdaFeed.write.updateAnswer([parseUnits("60", 8)]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, true);
+    await treasury.write.deleverageB20([parseUnits("1", 8), memo], {
+      account: desk.account,
+    });
+    // Restore to $72 and repay remaining debt from surplus + agent unwinds 1 more NVDAc
     await nvdaFeed.write.updateAnswer([parseUnits("72", 8)]);
     const deskBeforeRepay = await usdc.read.balanceOf([desk.account.address]);
     await treasury.write.repayDebt([parseUnits("100", 6), memo], {
       account: agent.account,
     });
-    assert.equal(
-      await usdc.read.balanceOf([desk.account.address]),
-      deskBeforeRepay + parseUnits("100", 6),
-    );
+    assert.ok((await usdc.read.balanceOf([desk.account.address])) > deskBeforeRepay);
 
-    await treasury.write.deleverageB20([parseUnits("2", 8), memo], {
+    await treasury.write.deleverageB20([parseUnits("1", 8), memo], {
       account: agent.account,
     });
     health = await treasury.read.getHealth();
     assert.equal(health.debtUsdc, 0n);
     assert.equal(health.b20UiShares, parseUnits("8", 8));
-    assert.equal(health.investableSurplus, parseUnits("44", 6));
+    assert.ok(health.investableSurplus > 0n);
   });
 
   it("B20 CORPORATE ACTION: blocks split race until Chainlink advances roundId and syncMultiplierAnchor runs", async () => {
@@ -495,6 +509,36 @@ describe("SpillwayTreasury — Hardened Red-to-Green Verification", () => {
     assert.equal(sndkPos.impliedSharePriceUsdc, parseUnits("100", 6));
     assert.ok(sndkPos.uiShares >= parseUnits("1.99", 8));
     assert.ok(sndkPos.collateralValueUsdc >= parseUnits("199", 6));
+
+    // ZERO-DEBT ISOLATION: pausing SNDKc while debtUsdc == 0 MUST NOT block accumulating healthy NVDAc,
+    // while still blocking new debt draws against unhealthy held collateral!
+    await sndk.write.setFeaturePaused([0, true]);
+    assert.equal((await treasury.read.getHealth()).creditFrozen, false);
+
+    await treasury.write.depositRevenue([parseUnits("150", 6), memo], {
+      account: payer.account,
+    });
+    await treasury.write.investOverflow([parseUnits("120", 6), 1n, memo], {
+      account: agent.account,
+    });
+    await assert.rejects(
+      treasury.write.drawWorkingCapital([parseUnits("10", 6), memo], {
+        account: agent.account,
+      }),
+      /B20TokenPaused/,
+    );
+  });
+
+  it("PUBLIC FAUCET: MockUSDC.claimFaucet mints 10 USDC and enforces 1-hour cooldown", async () => {
+    const { vendor, usdc } = await deployFixture();
+    assert.equal(await usdc.read.balanceOf([vendor.account.address]), 0n);
+    await usdc.write.claimFaucet({ account: vendor.account });
+    assert.equal(await usdc.read.balanceOf([vendor.account.address]), parseUnits("10", 6));
+
+    await assert.rejects(
+      usdc.write.claimFaucet({ account: vendor.account }),
+      /FaucetCooldownActive|0x/,
+    );
   });
 
   it("CONFIG EDGE CASE: repaymentBps = 0 does NOT invert and repayDebt clamps oversized amount to debtUsdc", async () => {

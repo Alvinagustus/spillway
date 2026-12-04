@@ -91,7 +91,7 @@ export function SpillwayHeroVisual({ health, builderCode }: SpillwayHeroVisualPr
           {b20Shares}
         </text>
         <text x="424" y="152" fill="#93c5fd" fontSize="11" fontFamily="IBM Plex Mono, monospace" textAnchor="middle">
-          NVDAc SHARES
+          B20 PORTFOLIO SHARES
         </text>
         <text x="424" y="176" fill="#8b96ad" fontSize="10" fontFamily="IBM Plex Mono, monospace" textAnchor="middle">
           ${collateralFormatted} COLLATERAL
@@ -105,7 +105,7 @@ export function SpillwayHeroVisual({ health, builderCode }: SpillwayHeroVisualPr
           ERC-8021: {builderCode || "bc_p16u0hwo"}
         </text>
         <text x="24" y="302" fill="#687387" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-          GUARDS: ReserveFloorProtected · CollateralLtvExceeded · StaleMultiplier
+          GUARDS: ReserveFloor · LtvCap · StaleOracle · SlippageCap
         </text>
       </svg>
     </figure>

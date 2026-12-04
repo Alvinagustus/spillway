@@ -3,6 +3,7 @@ import { parseAbi, parseUnits } from "viem";
 import { serializeHealth } from "../../src/agent/controller.js";
 import { fetchTickerTelemetry } from "../../src/b20/telemetry.js";
 import { enforceNonUsExecution, NON_US_DISCLOSURE } from "../../src/compliance/gate.js";
+import { maybeAutoHealSepoliaOracles } from "../../src/server/oracleKeeper.js";
 import { loadSpillwayRuntime, type SpillwayRuntime } from "../../src/server/runtime.js";
 import { sanitizePublicError } from "../../src/server/sanitizeError.js";
 import { handlePaidIntelRequest, payAndFetchIntel } from "../../src/x402/intelService.js";
@@ -13,13 +14,18 @@ type DemoActionType =
   | "draw_working_capital"
   | "simulate_illegal_reserve_spend"
   | "crash_collateral_price"
-  | "restore_collateral_price";
+  | "restore_collateral_price"
+  | "reset_demo_state";
 
 export interface DemoActionDeps {
   getBaseOracleAnswer8?: (symbol: string) => Promise<bigint>;
 }
 
 const CHAINLINK_MOCK_ABI = parseAbi(["function updateAnswer(int256 newAnswer) external"]);
+const MOCK_USDC_ABI = parseAbi([
+  "function balanceOf(address account) external view returns (uint256)",
+  "function mint(address to, uint256 amount) external",
+]);
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 8;
@@ -183,6 +189,7 @@ export async function executeDemoAction(
         { status: 503 },
       );
     }
+    await maybeAutoHealSepoliaOracles(runtime);
     if (body.ticker !== undefined && typeof body.ticker !== "string") {
       return Response.json({ error: "ticker must be a string" }, { status: 400 });
     }
@@ -259,7 +266,11 @@ export async function executeDemoAction(
     });
   }
 
-  if (action === "crash_collateral_price" || action === "restore_collateral_price") {
+  if (
+    action === "crash_collateral_price" ||
+    action === "restore_collateral_price" ||
+    action === "reset_demo_state"
+  ) {
     if (!runtime.ownerWallet?.account) {
       return Response.json({ error: "DEPLOYER_PRIVATE_KEY not configured" }, { status: 503 });
     }
@@ -268,6 +279,7 @@ export async function executeDemoAction(
       return Response.json({ error: "No registered B20 oracle found" }, { status: 503 });
     }
 
+    const nowSec = Math.floor(Date.now() / 1000);
     let lastTxHash: `0x${string}` | null = null;
     for (const pos of portfolio) {
       const baseAnswer8 = await resolveBaseOracleAnswer8(
@@ -278,6 +290,22 @@ export async function executeDemoAction(
       // Idempotent target: never compounds on repeated clicks
       const nextAnswer8 =
         action === "crash_collateral_price" ? (baseAnswer8 * 60n) / 100n : baseAnswer8;
+
+      // Skip redundant restore write if oracle was updated <60s ago and is already within 1% of base NAV
+      if (action !== "crash_collateral_price" && !deps?.getBaseOracleAnswer8) {
+        const ageSec = Math.max(0, nowSec - pos.oracleUpdatedAt);
+        const currentImplied = pos.impliedSharePriceUsdcRaw;
+        if (ageSec < 60 && currentImplied > 0n) {
+          const approxCurrent8 = currentImplied * 100n;
+          const diff =
+            approxCurrent8 > baseAnswer8
+              ? approxCurrent8 - baseAnswer8
+              : baseAnswer8 - approxCurrent8;
+          if (diff * 100n <= baseAnswer8 && pos.symbol.toUpperCase() !== "SNDKC") {
+            continue;
+          }
+        }
+      }
 
       const txHash = await runtime.ownerWallet.writeContract({
         account: runtime.ownerWallet.account,
@@ -292,6 +320,30 @@ export async function executeDemoAction(
         throw new Error(`ChainlinkNavFeedMock.updateAnswer reverted onchain (${txHash})`);
       }
       lastTxHash = txHash;
+    }
+
+    if (action !== "crash_collateral_price" && runtime.demoPayerAccount && !deps?.getBaseOracleAnswer8) {
+      try {
+        const payerBal = await runtime.publicClient.readContract({
+          address: runtime.usdcAddress,
+          abi: MOCK_USDC_ABI,
+          functionName: "balanceOf",
+          args: [runtime.demoPayerAccount.address],
+        });
+        if (payerBal < parseUnits("1000", 6)) {
+          const mintHash = await runtime.ownerWallet.writeContract({
+            account: runtime.ownerWallet.account,
+            chain: runtime.ownerWallet.chain,
+            address: runtime.usdcAddress,
+            abi: MOCK_USDC_ABI,
+            functionName: "mint",
+            args: [runtime.demoPayerAccount.address, parseUnits("100000", 6)],
+          });
+          await runtime.publicClient.waitForTransactionReceipt({ hash: mintHash });
+        }
+      } catch {
+        // Non-fatal in unit mock contexts
+      }
     }
 
     return Response.json({
@@ -332,10 +384,7 @@ export async function POST(request: Request) {
 
   try {
     const peek = (await request.clone().json().catch(() => null)) as { action?: string } | null;
-    if (
-      peek?.action === "crash_collateral_price" ||
-      peek?.action === "restore_collateral_price"
-    ) {
+    if (peek?.action === "crash_collateral_price") {
       const oracleLimited = checkOracleSimulationRateLimit(request);
       if (oracleLimited) {
         metric("demo.action", 1, { outcome: "oracle_rate_limited" });

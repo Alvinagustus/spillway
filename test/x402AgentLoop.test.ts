@@ -262,7 +262,9 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.equal(first.body.schemaVersion, "spillway.intel.v3");
     assert.equal(first.body.ltvStressMatrix.length, 5);
     assert.equal(first.body.financialRisk.maxLtvBps, 3000);
-    assert.equal(first.body.decisionIntelligence.recommendedAction, "BUY");
+    assert.equal(first.body.financialRisk.freezeTriggerSharePriceUsd, "99.9463");
+    assert.equal(first.body.decisionIntelligence.signalScope, "MACHINE_TREASURY_GATE_ONLY");
+    assert.equal(first.body.decisionIntelligence.recommendedAction, "ALLOCATE");
     assert.ok(first.body.decisionIntelligence.invalidationConditions.length >= 3);
     assert.ok(first.body.executionParams.quoteExpiresAt);
     assert.ok(first.body.crossAssetRanking.allRankedAssets.length >= 1);

@@ -1,6 +1,7 @@
 import { metric } from "@vercel/functions";
 import { enforceNonUsExecution } from "../../src/compliance/gate.js";
 import { loadSpillwayRuntime } from "../../src/server/runtime.js";
+import { sanitizePublicError } from "../../src/server/sanitizeError.js";
 import { handlePaidIntelRequest } from "../../src/x402/intelService.js";
 
 export function extractTickerFromRequest(request: Request): string {
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
     return Response.json(
       {
         error: "x402 intelligence endpoint not configured",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: sanitizePublicError(err),
       },
       { status: 503 },
     );

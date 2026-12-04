@@ -132,11 +132,14 @@ export interface LtvStressScenario {
 }
 
 export interface IntelFinancialRisk {
+  referenceSharePriceUsd: string;
+  baselineUiShares: string;
   baselineCollateralUsd: string;
   outstandingDebtUsd: string;
   currentLtvBps: number;
   maxLtvBps: number;
   creditFreezeThresholdBps: number;
+  freezeTriggerSharePriceUsd: string;
   recommendedRiskAction:
     | "MONITOR_NORMAL"
     | "HOLD_BUFFER_OFF_HOURS"
@@ -145,9 +148,10 @@ export interface IntelFinancialRisk {
   stressScenarios: LtvStressScenario[];
 }
 
-export type DecisionAction = "BUY" | "HOLD" | "REDUCE" | "AVOID";
+export type DecisionAction = "ALLOCATE" | "WAIT" | "TRIM" | "BLOCK";
 
 export interface IntelDecisionIntelligence {
+  signalScope: "MACHINE_TREASURY_GATE_ONLY";
   recommendedAction: DecisionAction;
   selectedTicker: string;
   alternativeTicker: string | null;
@@ -418,6 +422,13 @@ function buildFinancialRisk(telemetry: B20TelemetryRecord): IntelFinancialRisk {
   const baseDebt = 250;
   const maxLtvBps = 3000;
   const targetLtv = 0.2;
+  const sharePrice = Number(telemetry.impliedSharePriceUsd);
+  const validSharePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : 0;
+  const baselineUiShares = validSharePrice > 0 ? baseCollateral / validSharePrice : 0;
+  // At $250 debt against $1,000 collateral (25% LTV), creditFrozen triggers when collateral drops to $833.33 (30% LTV)
+  const freezeTriggerCollateral = baseDebt / (maxLtvBps / 10_000);
+  const freezeTriggerSharePrice =
+    baselineUiShares > 0 ? freezeTriggerCollateral / baselineUiShares : 0;
 
   const stressScenarios: LtvStressScenario[] = [-10, -20, -30, -40, -50].map((shockPct) => {
     const shockedCollateral = baseCollateral * (1 + shockPct / 100);
@@ -444,11 +455,14 @@ function buildFinancialRisk(telemetry: B20TelemetryRecord): IntelFinancialRisk {
   }
 
   return {
+    referenceSharePriceUsd: telemetry.impliedSharePriceUsd,
+    baselineUiShares: baselineUiShares.toFixed(6),
     baselineCollateralUsd: baseCollateral.toFixed(2),
     outstandingDebtUsd: baseDebt.toFixed(2),
     currentLtvBps: 2500,
     maxLtvBps,
     creditFreezeThresholdBps: maxLtvBps,
+    freezeTriggerSharePriceUsd: freezeTriggerSharePrice.toFixed(4),
     recommendedRiskAction,
     stressScenarios,
   };
@@ -460,24 +474,24 @@ function buildDecisionIntelligence(
   recommendedAllocationBps: number,
   expiresAt: string,
 ): IntelDecisionIntelligence {
-  let recommendedAction: DecisionAction = "BUY";
+  let recommendedAction: DecisionAction = "ALLOCATE";
   let confidence = 0.92;
   let dataQuality: IntelDecisionIntelligence["dataQuality"] = "HIGH";
 
   if (telemetry.isTransfersPaused) {
-    recommendedAction = "AVOID";
+    recommendedAction = "BLOCK";
     confidence = 0.99;
     dataQuality = "STALE_OR_PAUSED";
   } else if (telemetry.navStatus === "STALE_HEARTBEAT") {
-    recommendedAction = "REDUCE";
+    recommendedAction = "TRIM";
     confidence = 0.25;
     dataQuality = "STALE_OR_PAUSED";
   } else if (telemetry.navStatus === "OFF_HOURS_HOLD") {
-    recommendedAction = "HOLD";
+    recommendedAction = "WAIT";
     confidence = 0.58;
     dataQuality = "DEGRADED_OFF_HOURS";
   } else if (telemetry.navAgeSeconds > 1800) {
-    recommendedAction = "BUY";
+    recommendedAction = "ALLOCATE";
     confidence = 0.84;
     dataQuality = "HIGH";
   }
@@ -488,18 +502,21 @@ function buildDecisionIntelligence(
     )?.ticker ?? null;
 
   const riskExplanation =
-    recommendedAction === "AVOID"
-      ? `${telemetry.ticker} transfers are currently paused on Base Mainnet; avoid execution.`
-      : recommendedAction === "REDUCE"
-        ? `${telemetry.ticker} Chainlink NAV heartbeat is stale (${telemetry.navAgeSeconds}s); halt buys and reduce leveraged exposure.`
-        : recommendedAction === "HOLD"
-          ? `${telemetry.ticker} is in OFF_HOURS_HOLD (${telemetry.navAgeSeconds}s); cap overflow sizing to ${recommendedAllocationBps / 100}% to preserve an overnight gap buffer.`
-          : `${telemetry.ticker} has LIVE Chainlink NAV (${telemetry.navAgeSeconds}s, score ${ranking.compositeScore}/100) with multiplier ${telemetry.multiplierFormatted}x; safe for ${recommendedAllocationBps / 100}% overflow allocation.`;
+    recommendedAction === "BLOCK"
+      ? `Machine gate BLOCK: ${telemetry.ticker} transfers are currently paused on Base Mainnet; treasury execution halted.`
+      : recommendedAction === "TRIM"
+        ? `Machine gate TRIM: ${telemetry.ticker} Chainlink NAV heartbeat is stale (${telemetry.navAgeSeconds}s); halt surplus allocation and trim leveraged exposure.`
+        : recommendedAction === "WAIT"
+          ? `Machine gate WAIT: ${telemetry.ticker} is in OFF_HOURS_HOLD (${telemetry.navAgeSeconds}s); cap autonomous treasury sizing to ${recommendedAllocationBps / 100}% to preserve an overnight gap buffer.`
+          : `Machine gate ALLOCATE: ${telemetry.ticker} has LIVE Chainlink NAV (${telemetry.navAgeSeconds}s, score ${ranking.compositeScore}/100) with multiplier ${telemetry.multiplierFormatted}x; cleared for ${recommendedAllocationBps / 100}% autonomous treasury overflow allocation.`;
 
   return {
+    signalScope: "MACHINE_TREASURY_GATE_ONLY",
     recommendedAction,
     selectedTicker:
-      recommendedAction === "BUY" ? telemetry.ticker : (ranking.topPickTicker || telemetry.ticker),
+      recommendedAction === "ALLOCATE"
+        ? telemetry.ticker
+        : (ranking.topPickTicker || telemetry.ticker),
     alternativeTicker: alternative,
     allocationRecommendationBps: recommendedAllocationBps,
     riskExplanation,

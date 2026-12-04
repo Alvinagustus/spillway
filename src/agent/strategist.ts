@@ -94,7 +94,9 @@ export function scoreB20Universe(
     .map((asset) => {
       let freshnessScore = 0;
       if (asset.navStatus === "LIVE") {
-        freshnessScore = asset.navAgeSeconds <= 1800 ? 40 : 32;
+        // Continuous gradient 32..40 across the 0..3600s LIVE window so fresher Chainlink rounds rank higher
+        const clampedLiveAge = Math.min(3600, Math.max(0, asset.navAgeSeconds));
+        freshnessScore = 40 - Math.floor(clampedLiveAge / 450);
       } else if (asset.navStatus === "OFF_HOURS_HOLD") {
         const clampedAge = Math.min(86_400, Math.max(3600, asset.navAgeSeconds));
         const ratio = (86_400 - clampedAge) / (86_400 - 3600);
@@ -107,7 +109,8 @@ export function scoreB20Universe(
           ? Math.min(30, Math.max(5, Math.round(Math.log10(Math.max(1, mcap)) * 4.2)))
           : 5;
 
-      const safetyScore = asset.isTransfersPaused ? 0 : asset.corporateActionDetected ? 18 : 20;
+      // Historical split-adjusted multipliers (e.g. SNDKc 8x) are normal B20 state once synced; only pause penalizes safety
+      const safetyScore = asset.isTransfersPaused ? 0 : 20;
       const compositeScore = asset.isTransfersPaused
         ? 0
         : freshnessScore + liquidityDepthScore + safetyScore + headroomScore;

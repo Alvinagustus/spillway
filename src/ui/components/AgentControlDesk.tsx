@@ -102,9 +102,9 @@ export function AgentControlDesk({
             type="button"
             className="btn-ticket"
             disabled={busyAction !== null}
-            onClick={() => onRunAction("restore_collateral_price")}
+            onClick={() => onRunAction("reset_demo_state")}
           >
-            {busyAction === "restore_collateral_price" ? "Restoring…" : "Restore Base Price"}
+            {busyAction === "reset_demo_state" ? "Syncing…" : "Reset / Sync Live Oracle"}
           </button>
         </div>
 

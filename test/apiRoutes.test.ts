@@ -360,7 +360,7 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation 
     const restore = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
-        body: JSON.stringify({ action: "restore_collateral_price" }),
+        body: JSON.stringify({ action: "reset_demo_state" }),
       }),
       runtime,
       deps,

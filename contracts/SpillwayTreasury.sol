@@ -383,20 +383,24 @@ contract SpillwayTreasury {
 
     /**
      * @notice Unwinds primary B20 collateral via executionVenue with oracle-bounded slippage protection.
+     *         Callable by agent, or by liquidityDesk during an active credit freeze to self-liquidate debt.
      */
-    function deleverageB20(uint256 rawAmount, bytes32 memo) external onlyAgent nonReentrant {
+    function deleverageB20(uint256 rawAmount, bytes32 memo) external nonReentrant {
+        _requireDeleverageCaller();
         _deleverage(address(b20), rawAmount, 0, memo);
     }
 
     /**
      * @notice Unwinds a specific registered B20 asset via executionVenue with explicit and oracle-bounded slippage guards.
+     *         Callable by agent, or by liquidityDesk during an active credit freeze to self-liquidate debt.
      */
     function deleverageAsset(
         address b20Addr,
         uint256 rawAmount,
         uint256 minUsdcOut,
         bytes32 memo
-    ) external onlyAgent nonReentrant {
+    ) external nonReentrant {
+        _requireDeleverageCaller();
         _deleverage(b20Addr, rawAmount, minUsdcOut, memo);
     }
 
@@ -536,13 +540,13 @@ contract SpillwayTreasury {
                 snap.oracleStale ||
                 anyHeldMultStale ||
                 (totalRaw == 0 && !anyAssetHealthy && primaryMultStale);
-            snap.creditFrozen =
-                !policyOk ||
-                anyHeldOracleStale ||
-                anyHeldMultStale ||
-                anyHeldPaused ||
-                (totalRaw == 0 && !anyAssetHealthy) ||
-                snap.currentLtvBps >= maxLtvBps;
+            snap.creditFrozen = debtUsdc == 0
+                ? (!policyOk || !anyAssetHealthy)
+                : (!policyOk ||
+                    anyHeldOracleStale ||
+                    anyHeldMultStale ||
+                    anyHeldPaused ||
+                    snap.currentLtvBps >= maxLtvBps);
         }
     }
 
@@ -760,7 +764,8 @@ contract SpillwayTreasury {
     {
         bool policyOk = policyRegistry.policyExists(policyId) &&
             policyRegistry.isAuthorized(policyId, address(this)) &&
-            policyRegistry.isAuthorized(policyId, address(executionVenue));
+            policyRegistry.isAuthorized(policyId, address(executionVenue)) &&
+            policyRegistry.isAuthorized(policyId, liquidityDesk);
 
         uint256 len = assetList.length;
         for (uint256 i = 0; i < len; i++) {
@@ -791,12 +796,17 @@ contract SpillwayTreasury {
         }
     }
 
+    function _requireDeleverageCaller() internal view {
+        if (msg.sender == agent) return;
+        if (msg.sender == liquidityDesk && debtUsdc > 0 && _isCreditFrozen()) return;
+        revert OnlyAgent();
+    }
+
     function _isCreditFrozen() internal view returns (bool) {
+        if (debtUsdc == 0) return false;
         (uint256 colVal, bool anyHeldUnhealthy) = _healthyCollateralValueUsdc();
         if (anyHeldUnhealthy) return true;
-        uint256 ltv = colVal == 0
-            ? (debtUsdc > 0 ? BPS : 0)
-            : _ceilDiv(debtUsdc * BPS, colVal);
+        uint256 ltv = colVal == 0 ? BPS : _ceilDiv(debtUsdc * BPS, colVal);
         return ltv >= maxLtvBps;
     }
 

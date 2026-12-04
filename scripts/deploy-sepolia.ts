@@ -170,15 +170,15 @@ async function main() {
     "treasury.registerTSLA",
   );
 
-  // Seed venue inventory, credit facility liquidity, and demo payer USDC sequentially
+  // Seed venue inventory, credit facility liquidity, and generous demo payer USDC sequentially
   const seedCalls: Array<{ label: string; send: () => Promise<`0x${string}`> }> = [
-    { label: "mint USDC deployer", send: () => usdc.write.mint([deployer.account.address, parseUnits("100000", 6)]) },
-    { label: "mint USDC venue", send: () => usdc.write.mint([venue.address, parseUnits("100000", 6)]) },
-    { label: "mint USDC demoPayer", send: () => usdc.write.mint([demoPayerAddress, parseUnits("10000", 6)]) },
-    { label: "mint NVDAc venue", send: () => nvda.write.mint([venue.address, parseUnits("1000", 8)]) },
-    { label: "mint SNDKc venue", send: () => sndk.write.mint([venue.address, parseUnits("1000", 8)]) },
-    { label: "mint TSLAc venue", send: () => tsla.write.mint([venue.address, parseUnits("1000", 8)]) },
-    { label: "approve USDC credit desk", send: () => usdc.write.approve([treasury.address, parseUnits("100000", 6)]) },
+    { label: "mint USDC deployer", send: () => usdc.write.mint([deployer.account.address, parseUnits("500000", 6)]) },
+    { label: "mint USDC venue", send: () => usdc.write.mint([venue.address, parseUnits("500000", 6)]) },
+    { label: "mint USDC demoPayer", send: () => usdc.write.mint([demoPayerAddress, parseUnits("1000000", 6)]) },
+    { label: "mint NVDAc venue", send: () => nvda.write.mint([venue.address, parseUnits("5000", 8)]) },
+    { label: "mint SNDKc venue", send: () => sndk.write.mint([venue.address, parseUnits("5000", 8)]) },
+    { label: "mint TSLAc venue", send: () => tsla.write.mint([venue.address, parseUnits("5000", 8)]) },
+    { label: "approve USDC credit desk", send: () => usdc.write.approve([treasury.address, parseUnits("500000", 6)]) },
   ];
 
   for (const step of seedCalls) {

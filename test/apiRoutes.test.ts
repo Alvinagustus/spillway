@@ -5,6 +5,7 @@ import { parseUnits, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   checkDemoRateLimit,
+  checkFaucetRateLimit,
   checkOracleSimulationRateLimit,
   executeDemoAction,
   resetDemoRateLimitForTest,
@@ -367,5 +368,57 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation 
     );
     assert.equal(restore.status, 200);
     assert.equal((await restore.json()).health.referencePriceUsdc, "120");
+
+    // Gasless testnet MockUSDC faucet: invalid address -> 400, valid address -> 200 (10 USDC minted)
+    const badFaucet = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "claim_testnet_faucet", recipient: "not-an-address" }),
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(badFaucet.status, 400);
+
+    const judgeAddr = privateKeyToAccount(generatePrivateKey()).address;
+    const okFaucet = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "claim_testnet_faucet", recipient: judgeAddr }),
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(okFaucet.status, 200);
+    const faucetBody = await okFaucet.json();
+    assert.equal(faucetBody.amountUsdc, "10");
+    assert.equal(faucetBody.newBalanceUsdc, "10");
+    assert.ok(faucetBody.txHash);
+
+    // Faucet rate limit: 2 claims/hour allowed, 3rd returns 429
+    resetDemoRateLimitForTest();
+    const fNow = 1_700_000_000_000;
+    for (let i = 0; i < 2; i++) {
+      assert.equal(
+        checkFaucetRateLimit(
+          new Request("https://app.vercel.app/api/demo/action", {
+            headers: { "x-real-ip": "203.0.113.55" },
+          }),
+          judgeAddr,
+          fNow + i * 1000,
+        ),
+        null,
+      );
+    }
+    const faucetLimited = checkFaucetRateLimit(
+      new Request("https://app.vercel.app/api/demo/action", {
+        headers: { "x-real-ip": "203.0.113.55" },
+      }),
+      judgeAddr,
+      fNow + 3000,
+    );
+    assert.ok(faucetLimited);
+    assert.equal(faucetLimited.status, 429);
+    resetDemoRateLimitForTest();
   });
 });

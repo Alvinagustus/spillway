@@ -1,5 +1,5 @@
 import { metric } from "@vercel/functions";
-import { parseAbi, parseUnits } from "viem";
+import { formatUnits, isAddress, parseAbi, parseUnits, zeroAddress, type Address } from "viem";
 import { serializeHealth } from "../../src/agent/controller.js";
 import { fetchTickerTelemetry } from "../../src/b20/telemetry.js";
 import { enforceNonUsExecution, NON_US_DISCLOSURE } from "../../src/compliance/gate.js";
@@ -15,7 +15,8 @@ type DemoActionType =
   | "simulate_illegal_reserve_spend"
   | "crash_collateral_price"
   | "restore_collateral_price"
-  | "reset_demo_state";
+  | "reset_demo_state"
+  | "claim_testnet_faucet";
 
 export interface DemoActionDeps {
   getBaseOracleAnswer8?: (symbol: string) => Promise<bigint>;
@@ -31,8 +32,12 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 8;
 const ORACLE_SIM_WINDOW_MS = 5 * 60_000;
 const ORACLE_SIM_MAX_REQUESTS = 2;
+const FAUCET_WINDOW_MS = 60 * 60_000;
+const FAUCET_MAX_PER_HOUR = 2;
 const ipHits = new Map<string, number[]>();
 const oracleSimHits = new Map<string, number[]>();
+const faucetIpHits = new Map<string, number[]>();
+const faucetAddrHits = new Map<string, number[]>();
 
 function resolveClientIp(request: Request): string {
   const vercelForwarded = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
@@ -111,9 +116,39 @@ export function checkOracleSimulationRateLimit(
   );
 }
 
+export function checkFaucetRateLimit(
+  request: Request,
+  recipient?: string,
+  nowMs = Date.now(),
+  maxRequests = FAUCET_MAX_PER_HOUR,
+): Response | null {
+  const ipBlocked = checkWindowLimit(
+    faucetIpHits,
+    resolveClientIp(request),
+    FAUCET_WINDOW_MS,
+    maxRequests,
+    nowMs,
+    "Faucet rate limit exceeded (max 2 claims per hour per IP)",
+  );
+  if (ipBlocked) return ipBlocked;
+  if (recipient && isAddress(recipient)) {
+    return checkWindowLimit(
+      faucetAddrHits,
+      recipient.toLowerCase(),
+      FAUCET_WINDOW_MS,
+      maxRequests,
+      nowMs,
+      "Faucet cooldown active for this wallet (max 2 claims per hour)",
+    );
+  }
+  return null;
+}
+
 export function resetDemoRateLimitForTest(): void {
   ipHits.clear();
   oracleSimHits.clear();
+  faucetIpHits.clear();
+  faucetAddrHits.clear();
 }
 
 function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
@@ -171,6 +206,7 @@ export async function executeDemoAction(
     action?: DemoActionType;
     ticker?: string;
     amountUsdc?: string;
+    recipient?: string;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -354,6 +390,48 @@ export async function executeDemoAction(
     });
   }
 
+  if (action === "claim_testnet_faucet") {
+    if (!runtime.ownerWallet?.account) {
+      return Response.json({ error: "DEPLOYER_PRIVATE_KEY not configured" }, { status: 503 });
+    }
+    const rawRecipient = typeof body.recipient === "string" ? body.recipient.trim() : "";
+    if (!isAddress(rawRecipient) || rawRecipient.toLowerCase() === zeroAddress) {
+      return Response.json(
+        { error: "Enter a valid non-zero Base Sepolia 0x wallet address" },
+        { status: 400 },
+      );
+    }
+    const recipient = rawRecipient as Address;
+    const faucetAmount = parseUnits("10", 6);
+    const txHash = await runtime.ownerWallet.writeContract({
+      account: runtime.ownerWallet.account,
+      chain: runtime.ownerWallet.chain,
+      address: runtime.usdcAddress,
+      abi: MOCK_USDC_ABI,
+      functionName: "mint",
+      args: [recipient, faucetAmount],
+    });
+    const receipt = await runtime.publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== "success") {
+      throw new Error(`MockUSDC faucet mint reverted onchain (${txHash})`);
+    }
+    const newBal = await runtime.publicClient.readContract({
+      address: runtime.usdcAddress,
+      abi: MOCK_USDC_ABI,
+      functionName: "balanceOf",
+      args: [recipient],
+    });
+    return Response.json({
+      action,
+      recipient,
+      amountUsdc: "10",
+      usdcAddress: runtime.usdcAddress,
+      txHash,
+      newBalanceUsdc: formatUnits(newBal, 6),
+      complianceNotice: NON_US_DISCLOSURE,
+    });
+  }
+
   return Response.json({ error: `Unsupported demo action: ${String(action)}` }, { status: 400 });
 }
 
@@ -383,12 +461,22 @@ export async function POST(request: Request) {
   }
 
   try {
-    const peek = (await request.clone().json().catch(() => null)) as { action?: string } | null;
+    const peek = (await request.clone().json().catch(() => null)) as {
+      action?: string;
+      recipient?: string;
+    } | null;
     if (peek?.action === "crash_collateral_price") {
       const oracleLimited = checkOracleSimulationRateLimit(request);
       if (oracleLimited) {
         metric("demo.action", 1, { outcome: "oracle_rate_limited" });
         return oracleLimited;
+      }
+    }
+    if (peek?.action === "claim_testnet_faucet") {
+      const faucetLimited = checkFaucetRateLimit(request, peek.recipient);
+      if (faucetLimited) {
+        metric("demo.action", 1, { outcome: "faucet_rate_limited" });
+        return faucetLimited;
       }
     }
 

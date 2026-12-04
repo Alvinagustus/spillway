@@ -23,6 +23,13 @@ export function App() {
     errorName: string;
     rawMessage: string;
   } | null>(null);
+  const [lastFaucetClaim, setLastFaucetClaim] = useState<{
+    recipient: string;
+    amountUsdc: string;
+    newBalanceUsdc: string;
+    txHash: string;
+    usdcAddress: string;
+  } | null>(null);
   const [traces, setTraces] = useState<TraceEntry[]>([]);
   const [scrolled, setScrolled] = useState(false);
 
@@ -130,6 +137,19 @@ export function App() {
             summary: `${data.record.action}: ${data.record.amount}`,
             txHash: data.record.txHash,
             memo: data.record.memo,
+          });
+        } else if (action === "claim_testnet_faucet" && data.txHash) {
+          setLastFaucetClaim({
+            recipient: data.recipient,
+            amountUsdc: data.amountUsdc,
+            newBalanceUsdc: data.newBalanceUsdc,
+            txHash: data.txHash,
+            usdcAddress: data.usdcAddress,
+          });
+          pushTrace({
+            phase: "EXECUTE",
+            summary: `Testnet Faucet minted ${data.amountUsdc} MockUSDC to ${String(data.recipient).slice(0, 8)}…${String(data.recipient).slice(-6)}`,
+            txHash: data.txHash,
           });
         } else if (data.txHash) {
           pushTrace({
@@ -347,6 +367,8 @@ export function App() {
               onRunAction={handleRunAction}
               lastIntelJson={lastIntelJson}
               lastNegativeProof={lastNegativeProof}
+              usdcAddress={treasury?.usdcAddress ?? "0xe3f86122e83e9ba8b11539a00107b88355ac8772"}
+              lastFaucetClaim={lastFaucetClaim}
             />
           </div>
         </div>

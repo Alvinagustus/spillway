@@ -9,6 +9,14 @@ interface AgentControlDeskProps {
   onRunAction: (action: string, extra?: Record<string, string>) => Promise<void>;
   lastIntelJson: string | null;
   lastNegativeProof: { errorName: string; rawMessage: string } | null;
+  usdcAddress: string;
+  lastFaucetClaim: {
+    recipient: string;
+    amountUsdc: string;
+    newBalanceUsdc: string;
+    txHash: string;
+    usdcAddress: string;
+  } | null;
 }
 
 export function AgentControlDesk({
@@ -19,8 +27,11 @@ export function AgentControlDesk({
   onRunAction,
   lastIntelJson,
   lastNegativeProof,
+  usdcAddress,
+  lastFaucetClaim,
 }: AgentControlDeskProps) {
   const [copied, setCopied] = useState(false);
+  const [faucetAddress, setFaucetAddress] = useState("");
   const origin =
     typeof window !== "undefined" ? window.location.origin : "https://spillway-base.vercel.app";
   const curlCmd = `curl -i ${origin}/api/intel/${selectedTicker}`;
@@ -160,6 +171,72 @@ export function AgentControlDesk({
           </button>
         </div>
         <pre className="ticket-code">{curlCmd}</pre>
+      </div>
+
+      <div
+        style={{
+          marginTop: 18,
+          paddingTop: 16,
+          borderTop: "1px solid var(--border, #e2e8f0)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: 6,
+          }}
+        >
+          <label className="field-label" htmlFor="faucet-address" style={{ marginBottom: 0 }}>
+            Testnet MockUSDC Faucet (10 USDC · Gasless)
+          </label>
+          <a
+            className="link-blue num"
+            style={{ fontSize: 11 }}
+            href={`https://sepolia.basescan.org/address/${usdcAddress}#writeContract`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            claimFaucet() ↗
+          </a>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            id="faucet-address"
+            type="text"
+            className="select-underline num"
+            style={{ flex: 1, fontSize: 12 }}
+            placeholder="0x… Base Sepolia wallet for x402 test"
+            value={faucetAddress}
+            onChange={(e) => setFaucetAddress(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn-ticket"
+            style={{ whiteSpace: "nowrap", padding: "8px 12px", fontSize: 12 }}
+            disabled={busyAction !== null || faucetAddress.trim().length < 42}
+            onClick={() =>
+              onRunAction("claim_testnet_faucet", { recipient: faucetAddress.trim() })
+            }
+          >
+            {busyAction === "claim_testnet_faucet" ? "Minting…" : "Claim 10 USDC"}
+          </button>
+        </div>
+        {lastFaucetClaim && (
+          <div className="num" style={{ fontSize: 11, marginTop: 8, color: "var(--muted)" }}>
+            Sent <strong>{lastFaucetClaim.amountUsdc} MockUSDC</strong> (bal:{" "}
+            {lastFaucetClaim.newBalanceUsdc} USDC) ·{" "}
+            <a
+              className="link-blue"
+              href={`https://sepolia.basescan.org/tx/${lastFaucetClaim.txHash}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {lastFaucetClaim.txHash.slice(0, 10)}…{lastFaucetClaim.txHash.slice(-6)} ↗
+            </a>
+          </div>
+        )}
       </div>
     </section>
   );

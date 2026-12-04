@@ -119,6 +119,24 @@ STRATEGIST_LLM_MODEL=gpt-4o-mini \
 npm run demo:ai
 ```
 
+Verified live output from `npm run demo:ai` against live Base Mainnet B20 + Chainlink NAV feeds:
+
+```json
+{
+  "mode": "llm-clamped-v2",
+  "regime": "AGGRESSIVE_ACCUMULATE",
+  "selectedTicker": "NVDAc",
+  "preferredMainnetTicker": "NVDAc",
+  "allocationBps": 10000,
+  "plannedSpendUsdc": "100",
+  "retainedBufferUsdc": "0",
+  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest candidate score (98) with LIVE NAV and a recent 342s age. SNDKc is also LIVE but scores lower at 94, while TSLAc is OFF_HOURS_HOLD and stale at 11238s.",
+  "llmClamped": false
+}
+```
+
+If an LLM proposes a paused/stale ticker or exceeds the regime allocation cap (e.g., `100%` during `OFF_HOURS_HOLD`), `decideOverflowStrategy()` automatically clamps it (`llmClamped: true` — verified in `test/agentStrategist.test.ts`).
+
 ---
 
 ## Local Setup & Red-to-Green Verification (< 2 Minutes)

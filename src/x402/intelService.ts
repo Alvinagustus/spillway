@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { x402Client } from "@x402/core/client";
 import { x402Facilitator } from "@x402/core/facilitator";
 import {
@@ -40,6 +41,10 @@ import {
 import { NON_US_DISCLOSURE } from "../compliance/gate.js";
 import { sanitizePublicError } from "../server/sanitizeError.js";
 
+const INTEL_SCHEMA_VERSION = "spillway.intel.v3";
+const DATA_SOURCE_CHAIN_ID = 8453;
+const QUOTE_VALIDITY_SECONDS = 60;
+
 export interface IntelServiceContext {
   chainId: number;
   usdcAddress: Address;
@@ -62,22 +67,50 @@ export interface IntelRiskSummary {
 }
 
 export interface IntelExecutionParams {
+  network: string;
+  executionNetwork: string;
   b20Precompile: Address;
   chainlinkNavFeed: Address;
   policyRegistry: Address;
   decimals: number;
   multiplierWad: string;
   impliedSharePriceUsdc6: string;
+  referencePriceUsdc6: string;
   rawUnitsPer100Usdc: string;
+  expectedRawOut100Usdc: string;
   minRawOut100Usdc50BpsSlippage: string;
+  slippageToleranceBps: number;
   recommendedAllocationBps: number;
   maxVenueSlippageBps: number;
+  quoteTimestamp: string;
+  quoteExpiresAt: string;
+  quoteValiditySeconds: number;
+}
+
+export interface RankedAssetEvaluation {
+  rank: number;
+  ticker: string;
+  company: string;
+  compositeScore: number;
+  freshnessScore: number;
+  liquidityDepthScore: number;
+  safetyScore: number;
+  headroomScore: number;
+  navStatus: B20TelemetryRecord["navStatus"];
+  impliedSharePriceUsd: string;
+  status: "SELECTED" | "ELIGIBLE" | "REJECTED";
+  reason: string;
 }
 
 export interface IntelCrossAssetRanking {
   rank: number;
   universeSize: number;
   compositeScore: number;
+  freshnessScore: number;
+  liquidityDepthScore: number;
+  liquidityMetricBasis: "onchain_b20_float_mcap_proxy";
+  corporateActionRisk: "NONE" | "LOW_DRIFT" | "SPLIT_ADJUSTED" | "PAUSED";
+  ltvHeadroomScore: number;
   regime: StrategyRegime;
   topPickTicker: string;
   topCandidates: Array<{
@@ -86,6 +119,7 @@ export interface IntelCrossAssetRanking {
     navStatus: B20TelemetryRecord["navStatus"];
     impliedSharePriceUsd: string;
   }>;
+  allRankedAssets: RankedAssetEvaluation[];
   rotationAdvice: string;
 }
 
@@ -97,10 +131,42 @@ export interface LtvStressScenario {
   usdcDeleverageRequiredFor20PctLtv: string;
 }
 
+export interface IntelFinancialRisk {
+  baselineCollateralUsd: string;
+  outstandingDebtUsd: string;
+  currentLtvBps: number;
+  maxLtvBps: number;
+  creditFreezeThresholdBps: number;
+  recommendedRiskAction:
+    | "MONITOR_NORMAL"
+    | "HOLD_BUFFER_OFF_HOURS"
+    | "REDUCE_LEVERAGE_PREEMPTIVE"
+    | "HALT_NEW_BORROWS";
+  stressScenarios: LtvStressScenario[];
+}
+
+export type DecisionAction = "BUY" | "HOLD" | "REDUCE" | "AVOID";
+
+export interface IntelDecisionIntelligence {
+  recommendedAction: DecisionAction;
+  selectedTicker: string;
+  alternativeTicker: string | null;
+  allocationRecommendationBps: number;
+  riskExplanation: string;
+  invalidationConditions: string[];
+  confidence: number;
+  dataQuality: "HIGH" | "DEGRADED_OFF_HOURS" | "STALE_OR_PAUSED";
+}
+
 export interface IntelAttestation {
+  schemaVersion: string;
   scheme: "eip191-keccak256";
+  dataSourceChainId: number;
+  executionChainId: number;
+  nonce: string;
   signer: Address;
   issuedAt: string;
+  expiresAt: string;
   payloadHash: Hex;
   signature: Hex;
 }
@@ -204,7 +270,7 @@ export function buildPaymentRequired(
     ...(errorReason ? { error: errorReason } : {}),
     resource: {
       url: requestUrl,
-      description: `Spillway Signed B20 Execution Intel, Cross-Asset Ranking & LTV Stress Matrix for ${ticker}`,
+      description: `Spillway Signed B20 Execution Intel, 10-Asset Analysis, LTV Stress Matrix & Decision Packet for ${ticker}`,
       mimeType: "application/json",
     },
     accepts: [requirement],
@@ -228,9 +294,21 @@ function summarizeRisk(telemetry: B20TelemetryRecord): IntelRiskSummary {
   };
 }
 
+function classifyCorporateActionRisk(
+  telemetry: B20TelemetryRecord,
+): IntelCrossAssetRanking["corporateActionRisk"] {
+  if (telemetry.isTransfersPaused) return "PAUSED";
+  if (!telemetry.corporateActionDetected) return "NONE";
+  const mult = Number(telemetry.multiplierFormatted);
+  return Number.isFinite(mult) && mult >= 1.5 ? "SPLIT_ADJUSTED" : "LOW_DRIFT";
+}
+
 function buildExecutionParams(
   telemetry: B20TelemetryRecord,
   recommendedAllocationBps: number,
+  executionChainId: number,
+  issuedAt: string,
+  expiresAt: string,
 ): IntelExecutionParams {
   const sharePriceUsdc6 = BigInt(telemetry.impliedSharePriceUsdc6 || "0");
   const multWad = BigInt(telemetry.multiplierWad || "1000000000000000000");
@@ -241,16 +319,24 @@ function buildExecutionParams(
   const minRawOut50Bps = (rawUnitsPer100Usdc * 9950n) / 10_000n;
 
   return {
+    network: `eip155:${DATA_SOURCE_CHAIN_ID}`,
+    executionNetwork: `eip155:${executionChainId}`,
     b20Precompile: telemetry.address as Address,
     chainlinkNavFeed: telemetry.navFeed as Address,
     policyRegistry: BASE_MAINNET_POLICY_REGISTRY,
     decimals: telemetry.decimals,
     multiplierWad: telemetry.multiplierWad,
     impliedSharePriceUsdc6: telemetry.impliedSharePriceUsdc6,
+    referencePriceUsdc6: telemetry.impliedSharePriceUsdc6,
     rawUnitsPer100Usdc: rawUnitsPer100Usdc.toString(),
+    expectedRawOut100Usdc: rawUnitsPer100Usdc.toString(),
     minRawOut100Usdc50BpsSlippage: minRawOut50Bps.toString(),
+    slippageToleranceBps: 50,
     recommendedAllocationBps,
     maxVenueSlippageBps: 100,
+    quoteTimestamp: issuedAt,
+    quoteExpiresAt: expiresAt,
+    quoteValiditySeconds: QUOTE_VALIDITY_SECONDS,
   };
 }
 
@@ -266,6 +352,38 @@ function buildCrossAssetRanking(
   const top = scoredUniverse[0];
   const gate = classifyRegime(self ?? null, 0, false);
 
+  const allRankedAssets: RankedAssetEvaluation[] = scoredUniverse.map((c, i) => {
+    let status: RankedAssetEvaluation["status"] = "ELIGIBLE";
+    let reason = `Ranked #${i + 1} (${c.navStatus}, score ${c.compositeScore}/100)`;
+    if (c.isTransfersPaused) {
+      status = "REJECTED";
+      reason = "Transfer feature paused on B20 precompile";
+    } else if (c.navStatus === "STALE_HEARTBEAT") {
+      status = "REJECTED";
+      reason = `Chainlink NAV heartbeat expired (${c.navAgeSeconds}s > 86400s)`;
+    } else if (i === 0) {
+      status = "SELECTED";
+      reason = `Highest composite score (${c.compositeScore}/100) with ${c.navStatus} Chainlink NAV`;
+    } else if (c.navStatus === "OFF_HOURS_HOLD") {
+      reason = `Off-hours Chainlink hold (${c.navAgeSeconds}s); capped to 40% sizing`;
+    }
+
+    return {
+      rank: i + 1,
+      ticker: c.ticker,
+      company: c.company,
+      compositeScore: c.compositeScore,
+      freshnessScore: c.freshnessScore,
+      liquidityDepthScore: c.liquidityDepthScore,
+      safetyScore: c.safetyScore,
+      headroomScore: c.headroomScore,
+      navStatus: c.navStatus,
+      impliedSharePriceUsd: c.impliedSharePriceUsd,
+      status,
+      reason,
+    };
+  });
+
   let rotationAdvice: string;
   if (!top || top.ticker.toUpperCase() === target.ticker.toUpperCase()) {
     rotationAdvice = `${target.ticker} is ranked #${rank}/${scoredUniverse.length} (score ${self?.compositeScore ?? 0}/100, ${gate.regime}).`;
@@ -277,6 +395,11 @@ function buildCrossAssetRanking(
     rank,
     universeSize: scoredUniverse.length,
     compositeScore: self?.compositeScore ?? 0,
+    freshnessScore: self?.freshnessScore ?? 0,
+    liquidityDepthScore: self?.liquidityDepthScore ?? 0,
+    liquidityMetricBasis: "onchain_b20_float_mcap_proxy",
+    corporateActionRisk: classifyCorporateActionRisk(target),
+    ltvHeadroomScore: self?.headroomScore ?? 10,
     regime: gate.regime,
     topPickTicker: top?.ticker ?? target.ticker,
     topCandidates: scoredUniverse.slice(0, 3).map((c) => ({
@@ -285,18 +408,18 @@ function buildCrossAssetRanking(
       navStatus: c.navStatus,
       impliedSharePriceUsd: c.impliedSharePriceUsd,
     })),
+    allRankedAssets,
     rotationAdvice,
   };
 }
 
-function buildLtvStressMatrix(): LtvStressScenario[] {
-  // Standardized $1,000 collateral position with $250 working-capital debt (25% baseline LTV, 30% freeze cap)
+function buildFinancialRisk(telemetry: B20TelemetryRecord): IntelFinancialRisk {
   const baseCollateral = 1000;
   const baseDebt = 250;
   const maxLtvBps = 3000;
   const targetLtv = 0.2;
 
-  return [-10, -20, -30, -40, -50].map((shockPct) => {
+  const stressScenarios: LtvStressScenario[] = [-10, -20, -30, -40, -50].map((shockPct) => {
     const shockedCollateral = baseCollateral * (1 + shockPct / 100);
     const projectedLtvBps = Math.ceil((baseDebt * 10_000) / shockedCollateral);
     const creditFrozen = projectedLtvBps >= maxLtvBps;
@@ -312,35 +435,122 @@ function buildLtvStressMatrix(): LtvStressScenario[] {
       usdcDeleverageRequiredFor20PctLtv: rawUnwind.toFixed(2),
     };
   });
+
+  let recommendedRiskAction: IntelFinancialRisk["recommendedRiskAction"] = "MONITOR_NORMAL";
+  if (telemetry.isTransfersPaused || telemetry.navStatus === "STALE_HEARTBEAT") {
+    recommendedRiskAction = "HALT_NEW_BORROWS";
+  } else if (telemetry.navStatus === "OFF_HOURS_HOLD") {
+    recommendedRiskAction = "HOLD_BUFFER_OFF_HOURS";
+  }
+
+  return {
+    baselineCollateralUsd: baseCollateral.toFixed(2),
+    outstandingDebtUsd: baseDebt.toFixed(2),
+    currentLtvBps: 2500,
+    maxLtvBps,
+    creditFreezeThresholdBps: maxLtvBps,
+    recommendedRiskAction,
+    stressScenarios,
+  };
+}
+
+function buildDecisionIntelligence(
+  telemetry: B20TelemetryRecord,
+  ranking: IntelCrossAssetRanking,
+  recommendedAllocationBps: number,
+  expiresAt: string,
+): IntelDecisionIntelligence {
+  let recommendedAction: DecisionAction = "BUY";
+  let confidence = 0.92;
+  let dataQuality: IntelDecisionIntelligence["dataQuality"] = "HIGH";
+
+  if (telemetry.isTransfersPaused) {
+    recommendedAction = "AVOID";
+    confidence = 0.99;
+    dataQuality = "STALE_OR_PAUSED";
+  } else if (telemetry.navStatus === "STALE_HEARTBEAT") {
+    recommendedAction = "REDUCE";
+    confidence = 0.25;
+    dataQuality = "STALE_OR_PAUSED";
+  } else if (telemetry.navStatus === "OFF_HOURS_HOLD") {
+    recommendedAction = "HOLD";
+    confidence = 0.58;
+    dataQuality = "DEGRADED_OFF_HOURS";
+  } else if (telemetry.navAgeSeconds > 1800) {
+    recommendedAction = "BUY";
+    confidence = 0.84;
+    dataQuality = "HIGH";
+  }
+
+  const alternative =
+    ranking.allRankedAssets.find(
+      (a) => a.ticker.toUpperCase() !== telemetry.ticker.toUpperCase() && a.status !== "REJECTED",
+    )?.ticker ?? null;
+
+  const riskExplanation =
+    recommendedAction === "AVOID"
+      ? `${telemetry.ticker} transfers are currently paused on Base Mainnet; avoid execution.`
+      : recommendedAction === "REDUCE"
+        ? `${telemetry.ticker} Chainlink NAV heartbeat is stale (${telemetry.navAgeSeconds}s); halt buys and reduce leveraged exposure.`
+        : recommendedAction === "HOLD"
+          ? `${telemetry.ticker} is in OFF_HOURS_HOLD (${telemetry.navAgeSeconds}s); cap overflow sizing to ${recommendedAllocationBps / 100}% to preserve an overnight gap buffer.`
+          : `${telemetry.ticker} has LIVE Chainlink NAV (${telemetry.navAgeSeconds}s, score ${ranking.compositeScore}/100) with multiplier ${telemetry.multiplierFormatted}x; safe for ${recommendedAllocationBps / 100}% overflow allocation.`;
+
+  return {
+    recommendedAction,
+    selectedTicker:
+      recommendedAction === "BUY" ? telemetry.ticker : (ranking.topPickTicker || telemetry.ticker),
+    alternativeTicker: alternative,
+    allocationRecommendationBps: recommendedAllocationBps,
+    riskExplanation,
+    invalidationConditions: [
+      "Invalidate if navAgeSeconds exceeds 3600s (LIVE threshold) or 86400s (onchain maxOracleDelay).",
+      `Invalidate if uiMultiplier() drifts from ${telemetry.multiplierWad} before Chainlink publishes a newer roundId.`,
+      "Invalidate if B20 transfer feature (0) is paused or PolicyRegistry revokes authorization.",
+      `Invalidate after quote expiry at ${expiresAt}.`,
+    ],
+    confidence,
+    dataQuality,
+  };
 }
 
 export function computeIntelAttestationHash(fields: {
-  chainId: number;
+  schemaVersion: string;
+  dataSourceChainId: number;
+  executionChainId: number;
+  nonce: string;
   ticker: string;
   tokenNavUsd: string;
   multiplierWad: string;
   navUpdatedAt: string;
+  recommendedAction: DecisionAction;
   recommendedAllocationBps: number;
   issuedAt: string;
+  expiresAt: string;
 }): Hex {
   const canonical = JSON.stringify([
-    fields.chainId,
+    fields.schemaVersion,
+    fields.dataSourceChainId,
+    fields.executionChainId,
+    fields.nonce,
     fields.ticker,
     fields.tokenNavUsd,
     fields.multiplierWad,
     fields.navUpdatedAt,
+    fields.recommendedAction,
     fields.recommendedAllocationBps,
     fields.issuedAt,
+    fields.expiresAt,
   ]);
   return keccak256(stringToHex(canonical));
 }
 
 export async function verifyIntelAttestation(
   intelBody: {
-    chainId: number;
     ticker: string;
     telemetry: { tokenNavUsd: string; multiplierWad: string; navUpdatedAt: string };
     executionParams: { recommendedAllocationBps: number };
+    decisionIntelligence: { recommendedAction: DecisionAction };
     attestation: IntelAttestation;
   },
   expectedSigner?: Address,
@@ -352,13 +562,18 @@ export async function verifyIntelAttestation(
     return false;
   }
   const expectedHash = computeIntelAttestationHash({
-    chainId: intelBody.chainId,
+    schemaVersion: intelBody.attestation.schemaVersion,
+    dataSourceChainId: intelBody.attestation.dataSourceChainId,
+    executionChainId: intelBody.attestation.executionChainId,
+    nonce: intelBody.attestation.nonce,
     ticker: intelBody.ticker,
     tokenNavUsd: intelBody.telemetry.tokenNavUsd,
     multiplierWad: intelBody.telemetry.multiplierWad,
     navUpdatedAt: intelBody.telemetry.navUpdatedAt,
+    recommendedAction: intelBody.decisionIntelligence.recommendedAction,
     recommendedAllocationBps: intelBody.executionParams.recommendedAllocationBps,
     issuedAt: intelBody.attestation.issuedAt,
+    expiresAt: intelBody.attestation.expiresAt,
   });
   if (expectedHash !== intelBody.attestation.payloadHash) {
     return false;
@@ -495,9 +710,14 @@ export async function handlePaidIntelRequest(
       universe,
     );
   } catch (err) {
-    agentCycleError = err instanceof Error ? err.message : String(err);
+    agentCycleError = sanitizePublicError(err);
     console.error("Post-settlement agent rebalance failed:", err);
   }
+
+  const issuedMs = Date.now();
+  const issuedAt = new Date(issuedMs).toISOString();
+  const expiresAt = new Date(issuedMs + QUOTE_VALIDITY_SECONDS * 1000).toISOString();
+  const nonce = randomUUID();
 
   // Score buyer intelligence objectively against 0 baseline LTV (independent of Spillway's seller treasury debt)
   const scoredUniverse = scoreB20Universe(universe, 0);
@@ -505,32 +725,53 @@ export async function handlePaidIntelRequest(
   const selfCandidate =
     scoredUniverse.find((c) => c.ticker.toUpperCase() === asset.ticker.toUpperCase()) ?? null;
   const regimeGate = classifyRegime(selfCandidate, 0, false);
-  const executionParams = buildExecutionParams(telemetry, regimeGate.maxAllocationBps);
-  const ltvStressMatrix = buildLtvStressMatrix();
+  const executionParams = buildExecutionParams(
+    telemetry,
+    regimeGate.maxAllocationBps,
+    ctx.chainId,
+    issuedAt,
+    expiresAt,
+  );
+  const financialRisk = buildFinancialRisk(telemetry);
+  const decisionIntelligence = buildDecisionIntelligence(
+    telemetry,
+    crossAssetRanking,
+    regimeGate.maxAllocationBps,
+    expiresAt,
+  );
   const riskSummary = summarizeRisk(telemetry);
 
   const signerWallet = ctx.attestationSigner ?? ctx.agent.agentWallet;
   const signerAccount = signerWallet.account;
   let attestation: IntelAttestation | null = null;
   if (signerAccount) {
-    const issuedAt = new Date().toISOString();
     const payloadHash = computeIntelAttestationHash({
-      chainId: ctx.chainId,
+      schemaVersion: INTEL_SCHEMA_VERSION,
+      dataSourceChainId: DATA_SOURCE_CHAIN_ID,
+      executionChainId: ctx.chainId,
+      nonce,
       ticker: asset.ticker,
       tokenNavUsd: telemetry.tokenNavUsd,
       multiplierWad: telemetry.multiplierWad,
       navUpdatedAt: telemetry.navUpdatedAt,
+      recommendedAction: decisionIntelligence.recommendedAction,
       recommendedAllocationBps: executionParams.recommendedAllocationBps,
       issuedAt,
+      expiresAt,
     });
     const signature = await signerWallet.signMessage({
       account: signerAccount,
       message: { raw: payloadHash },
     });
     attestation = {
+      schemaVersion: INTEL_SCHEMA_VERSION,
       scheme: "eip191-keccak256",
+      dataSourceChainId: DATA_SOURCE_CHAIN_ID,
+      executionChainId: ctx.chainId,
+      nonce,
       signer: signerAccount.address,
       issuedAt,
+      expiresAt,
       payloadHash,
       signature,
     };
@@ -540,7 +781,8 @@ export async function handlePaidIntelRequest(
 
   return Response.json(
     {
-      tier: "PAID_EXECUTION_INTEL_V2",
+      schemaVersion: INTEL_SCHEMA_VERSION,
+      tier: "PAID_EXECUTION_INTEL_V3",
       chainId: ctx.chainId,
       ticker: asset.ticker,
       priceUsdc: formatUnits(BigInt(ctx.priceUsdcAtomic), 6),
@@ -548,7 +790,9 @@ export async function handlePaidIntelRequest(
       riskSummary,
       executionParams,
       crossAssetRanking,
-      ltvStressMatrix,
+      financialRisk,
+      ltvStressMatrix: financialRisk.stressScenarios,
+      decisionIntelligence,
       attestation,
       settlement: {
         success: settleResult.success,

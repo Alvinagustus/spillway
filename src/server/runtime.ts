@@ -111,8 +111,11 @@ export async function loadSpillwayRuntime(): Promise<SpillwayRuntime> {
   });
 
   const intelPriceUsdcAtomic = process.env.INTEL_PRICE_USDC?.trim() || "100000"; // 0.10 USDC
+  // Route operating expenses to explicit billing address, falling back to operator/owner wallet
   const demoVendorAddress =
-    readAddress("DEMO_VENDOR_ADDRESS") ?? ("0x000000000000000000000000000000000000dEaD" as Address);
+    readAddress("DEMO_VENDOR_ADDRESS") ??
+    ownerWallet?.account?.address ??
+    ("0x000000000000000000000000000000000000dEaD" as Address);
 
   return {
     chainId,

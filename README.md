@@ -89,13 +89,13 @@ Before investing overflow, `SpillwayAgentController` reads all 10 live Base Main
 | `GET /api/health` | Runtime & network readiness | `200` JSON |
 | `GET /api/telemetry` | **Free `PUBLIC_SUMMARY`** (10-asset display board; strips atomic execution fields) | `200` JSON (`s-maxage=15`), `502` on RPC error |
 | `GET /api/treasury` | Live Base Sepolia `getHealth()`, multi-asset `getPortfolio()`, oracle/venue addresses & recent tx hashes | `200` JSON (`no-store`), `503` if unconfigured |
-| `GET /api/intel/:ticker` | **Paid `$0.10 USDC` x402 v2 `PAID_EXECUTION_INTEL_V2`** (atomic `multiplierWad`/slippage execution params, 10-asset relative ranking + rotation advice, 5-scenario `-10%..-50%` LTV stress matrix, verifiable **EIP-191 signed attestation**, and seller `agentCycle` telemetry) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (US blocked via `x-vercel-ip-country`), `502` (pre-settle outage) |
-
-### What Buyer Agents Pay `$0.10` For vs. Seller Treasury Flywheel
-- **Buyer Agent Product (What you get for `$0.10 USDC`):** Objective, ticker-specific execution intelligence (`executionParams`, `crossAssetRanking`, `ltvStressMatrix`, and cryptographic `attestation` signed via EIP-191) scored against a `0` baseline LTV—completely independent of Spillway's own treasury balance.
-- **Seller Treasury Side-Effect (`agentCycle`):** Every `$0.10 USDC` EIP-3009 payment settles directly into `SpillwayTreasury`, triggering Spillway's seller-side reserve-first waterfall (`operatingReserve` → debt repayment → B20 overflow purchase).
+| `GET /api/intel/:ticker` | **Paid `$0.10 USDC` x402 v2 `PAID_EXECUTION_INTEL_V3`** (`spillway.intel.v3`: market intel, all 10-asset evaluations & rejection reasons, execution params + 60s quote expiry, financial risk + `-10%..-50%` stress matrix, `BUY`/`HOLD`/`REDUCE`/`AVOID` decision + invalidation rules, and EIP-191 attestation with nonce/expiry/chain IDs) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (US blocked via `x-vercel-ip-country`), `502` (pre-settle outage) |
 | `GET /.well-known/agent.json` | A2A Agent Discovery Manifest | `200` JSON (`x402/v2`, `ERC-8021`, `supportedTickers`) |
 | `POST /api/demo/action` | Rate-limited Interactive Judge Console actions | `200`, `400`, `401` (optional token), `409` (no LTV headroom), `429` (`Retry-After`), `451` (US blocked) |
+
+### What Buyer Agents Pay `$0.10` For vs. Seller Treasury Flywheel
+- **Buyer Agent Product (What you get for `$0.10 USDC`):** Objective, ticker-specific execution intelligence (`telemetry`, `executionParams` with 60s quote validity, 10-asset `crossAssetRanking`, `financialRisk` + 5-scenario stress matrix, `decisionIntelligence` with explicit `BUY`/`HOLD`/`REDUCE`/`AVOID` + invalidation rules, and EIP-191 `attestation` signed with nonce, expiry, and source/execution chain IDs) scored against a `0` baseline LTV—completely independent of Spillway's own treasury balance.
+- **Seller Treasury Side-Effect (`agentCycle`):** Every `$0.10 USDC` EIP-3009 payment settles directly into `SpillwayTreasury`, triggering Spillway's seller-side reserve-first waterfall (`operatingReserve` → debt repayment → B20 overflow purchase). Operating expenses (`spendOperatingCost`) route to the operator's billing wallet (`DEMO_VENDOR_ADDRESS` or owner EOA) to reimburse VPS/RPC/API bills.
 
 Probe the live x402 challenge from any terminal:
 ```bash
@@ -202,6 +202,18 @@ npm run deploy:sepolia
 * **Leverage, Deleveraging & Liquidity Risk:** Drawing working capital against B20 collateral introduces debt and forced deleveraging risk if collateral prices drop (`creditFrozen` triggers at `>= 30%` LTV). Unwinding positions depends on venue liquidity and unpaused B20 transfers.
 * **Key Management & Operational Risk:** Autonomous execution requires hot EOA keys in server environment variables; production deployments should use KMS/HSM signing, separate EOAs, and multisig ownership.
 * **Regulatory, Non-US & No-Endorsement Disclaimer:** Informational and educational software only; not financial, investment, legal, or tax advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer **zero shareholder voting rights** or direct equity rights in any underlying public company. US-originated execution requests are blocked (`HTTP 451`). Spillway is an independent open-source submission with no affiliation with or endorsement by Base, Coinbase, any tokenized-asset issuer, or any referenced public company.
+
+---
+
+## Roadmap: Moving from Hackathon Testnet to Mainnet Production
+
+Spillway is intentionally **limited to Base Sepolia Testnet (`MockUSDC`, `B20SpecToken`, `ChainlinkNavFeedMock`, `RfqLiquidityVenue`) for the hackathon**. Moving to Base Mainnet (`8453`) requires these 5 upgrades:
+
+1. **Native Base Mainnet Precompiles & L2 Sequencer Check:** Point `SpillwayTreasury` to native Coinbase B20 precompiles (`0xb200...`), Base's `PolicyRegistry` (`0x8453...0002`), official Chainlink NAV feeds, and Chainlink's **Base L2 Sequencer Uptime Feed** (`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`) with a 1-hour post-recovery grace period.
+2. **DEX `IB20ExecutionVenue` & Pool-Depth Liquidity:** Swap `RfqLiquidityVenue` for an Aerodrome / Uniswap v4 router adapter implementing `IB20ExecutionVenue`, and replace the current onchain float/market-cap liquidity proxy (`onchain_b20_float_mcap_proxy`) with live pool-depth & bid-ask spread telemetry.
+3. **Infrastructure Opex Governance (`spendOperatingCost`):** Add an onchain `vendorWhitelist` and `dailyOpexLimit` so the agent can only pay approved x402 infra providers or the operator's off-ramp billing wallet (e.g., Coinbase Business / corporate USDC card for VPS & API invoices).
+4. **Multi-Party Asset Registry Governance:** Require `liquidityDesk` co-approval, a timelock, or a permanent `freezeAssetRegistry()` lock on `registerAsset()` when working with third-party credit lenders.
+5. **Key Management & Security Audit:** Replace hot Vercel EOA env keys with KMS/HSM signing + Gnosis Safe multisig ownership, enable `DEMO_ACTION_TOKEN` (or disable demo simulation routes), and complete an independent smart contract security audit.
 
 ---
 

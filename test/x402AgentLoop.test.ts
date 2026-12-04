@@ -258,10 +258,17 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
       fetchFn: (req) => handlePaidIntelRequest(req, "NVDAc", ctx),
     });
     assert.equal(first.status, 200);
-    assert.equal(first.body.tier, "PAID_EXECUTION_INTEL_V2");
+    assert.equal(first.body.tier, "PAID_EXECUTION_INTEL_V3");
+    assert.equal(first.body.schemaVersion, "spillway.intel.v3");
     assert.equal(first.body.ltvStressMatrix.length, 5);
-    assert.ok(first.body.executionParams.rawUnitsPer100Usdc);
-    assert.ok(first.body.crossAssetRanking.topPickTicker);
+    assert.equal(first.body.financialRisk.maxLtvBps, 3000);
+    assert.equal(first.body.decisionIntelligence.recommendedAction, "BUY");
+    assert.ok(first.body.decisionIntelligence.invalidationConditions.length >= 3);
+    assert.ok(first.body.executionParams.quoteExpiresAt);
+    assert.ok(first.body.crossAssetRanking.allRankedAssets.length >= 1);
+    assert.equal(first.body.attestation.dataSourceChainId, 8453);
+    assert.ok(first.body.attestation.nonce);
+    assert.ok(first.body.attestation.expiresAt);
 
     // Cryptographic EIP-191 attestation verification (positive + tamper negative)
     assert.equal(await verifyIntelAttestation(first.body), true);

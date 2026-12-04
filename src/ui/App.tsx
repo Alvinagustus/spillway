@@ -500,6 +500,26 @@ export function App() {
                 </p>
               </div>
             </details>
+            <details className="faq-item">
+              <summary>
+                <span>What are the testnet limitations, and what is required for Mainnet production?</span>
+                <span className="num">+</span>
+              </summary>
+              <p className="faq-answer">
+                Spillway is currently limited to <strong>Base Sepolia Testnet</strong> for the
+                hackathon using <code>MockUSDC</code>, <code>B20SpecToken</code>,{" "}
+                <code>ChainlinkNavFeedMock</code>, and <code>RfqLiquidityVenue</code> (while reading
+                live market data from Base Mainnet), with operating-cost payouts routed to the
+                operator&apos;s billing wallet. Moving to Base Mainnet production requires: (1)
+                wiring native B20 precompiles + Chainlink&apos;s Base L2 Sequencer Uptime Feed with a
+                grace period, (2) replacing <code>RfqLiquidityVenue</code> with a DEX{" "}
+                <code>IB20ExecutionVenue</code> adapter and real pool-depth liquidity metrics, (3)
+                adding an onchain <code>vendorWhitelist</code> and daily cap to{" "}
+                <code>spendOperatingCost</code>, (4) requiring lender co-approval or timelocks on{" "}
+                <code>registerAsset</code>, and (5) KMS/HSM signing, multisig ownership, locked
+                demo routes, and an independent third-party audit.
+              </p>
+            </details>
           </div>
         </div>
       </section>

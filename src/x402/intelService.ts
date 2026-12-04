@@ -38,6 +38,7 @@ import {
   type B20TelemetryRecord,
 } from "../b20/telemetry.js";
 import { NON_US_DISCLOSURE } from "../compliance/gate.js";
+import { sanitizePublicError } from "../server/sanitizeError.js";
 
 export interface IntelServiceContext {
   chainId: number;
@@ -463,7 +464,7 @@ export async function handlePaidIntelRequest(
     return Response.json(
       {
         error: "Upstream Base Mainnet telemetry unavailable; payment not settled",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: sanitizePublicError(err),
         complianceNotice: NON_US_DISCLOSURE,
       },
       { status: 502 },

@@ -1,6 +1,7 @@
 import { metric } from "@vercel/functions";
 import { fetchAllB20Telemetry, toPublicTelemetrySummary } from "../src/b20/telemetry.js";
 import { NON_US_DISCLOSURE } from "../src/compliance/gate.js";
+import { sanitizePublicError } from "../src/server/sanitizeError.js";
 
 export async function GET() {
   const startedAt = performance.now();
@@ -27,7 +28,7 @@ export async function GET() {
     return Response.json(
       {
         error: "Failed to read Base Mainnet B20 telemetry",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: sanitizePublicError(err),
       },
       { status: 502 },
     );

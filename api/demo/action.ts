@@ -4,6 +4,7 @@ import { serializeHealth } from "../../src/agent/controller.js";
 import { fetchTickerTelemetry } from "../../src/b20/telemetry.js";
 import { enforceNonUsExecution, NON_US_DISCLOSURE } from "../../src/compliance/gate.js";
 import { loadSpillwayRuntime, type SpillwayRuntime } from "../../src/server/runtime.js";
+import { sanitizePublicError } from "../../src/server/sanitizeError.js";
 import { handlePaidIntelRequest, payAndFetchIntel } from "../../src/x402/intelService.js";
 
 type DemoActionType =
@@ -22,33 +23,41 @@ const CHAINLINK_MOCK_ABI = parseAbi(["function updateAnswer(int256 newAnswer) ex
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 8;
+const ORACLE_SIM_WINDOW_MS = 5 * 60_000;
+const ORACLE_SIM_MAX_REQUESTS = 2;
 const ipHits = new Map<string, number[]>();
+const oracleSimHits = new Map<string, number[]>();
 
-export function checkDemoRateLimit(
-  request: Request,
-  nowMs = Date.now(),
-  maxRequests = RATE_LIMIT_MAX_REQUESTS,
-): Response | null {
+function resolveClientIp(request: Request): string {
   const vercelForwarded = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
   const realIp = request.headers.get("x-real-ip")?.trim();
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const clientKey = vercelForwarded || realIp || forwarded || "unknown";
+  return vercelForwarded || realIp || forwarded || "unknown";
+}
 
-  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
-  if (ipHits.size > 200) {
-    for (const [k, stamps] of ipHits) {
+function checkWindowLimit(
+  store: Map<string, number[]>,
+  clientKey: string,
+  windowMs: number,
+  maxRequests: number,
+  nowMs: number,
+  message: string,
+): Response | null {
+  const cutoff = nowMs - windowMs;
+  if (store.size > 200) {
+    for (const [k, stamps] of store) {
       const kept = stamps.filter((ts) => ts > cutoff);
-      if (kept.length === 0) ipHits.delete(k);
-      else ipHits.set(k, kept);
+      if (kept.length === 0) store.delete(k);
+      else store.set(k, kept);
     }
   }
-  const recent = (ipHits.get(clientKey) ?? []).filter((ts) => ts > cutoff);
+  const recent = (store.get(clientKey) ?? []).filter((ts) => ts > cutoff);
   if (recent.length >= maxRequests) {
-    const retryAfterSec = Math.max(1, Math.ceil((recent[0] + RATE_LIMIT_WINDOW_MS - nowMs) / 1000));
-    ipHits.set(clientKey, recent);
+    const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - nowMs) / 1000));
+    store.set(clientKey, recent);
     return Response.json(
       {
-        error: "Rate limit exceeded for demo actions",
+        error: message,
         retryAfterSeconds: retryAfterSec,
         complianceNotice: NON_US_DISCLOSURE,
       },
@@ -62,12 +71,43 @@ export function checkDemoRateLimit(
     );
   }
   recent.push(nowMs);
-  ipHits.set(clientKey, recent);
+  store.set(clientKey, recent);
   return null;
+}
+
+export function checkDemoRateLimit(
+  request: Request,
+  nowMs = Date.now(),
+  maxRequests = RATE_LIMIT_MAX_REQUESTS,
+): Response | null {
+  return checkWindowLimit(
+    ipHits,
+    resolveClientIp(request),
+    RATE_LIMIT_WINDOW_MS,
+    maxRequests,
+    nowMs,
+    "Rate limit exceeded for demo actions",
+  );
+}
+
+export function checkOracleSimulationRateLimit(
+  request: Request,
+  nowMs = Date.now(),
+  maxRequests = ORACLE_SIM_MAX_REQUESTS,
+): Response | null {
+  return checkWindowLimit(
+    oracleSimHits,
+    resolveClientIp(request),
+    ORACLE_SIM_WINDOW_MS,
+    maxRequests,
+    nowMs,
+    "Rate limit exceeded for oracle crash/restore simulation",
+  );
 }
 
 export function resetDemoRateLimitForTest(): void {
   ipHits.clear();
+  oracleSimHits.clear();
 }
 
 function parseBoundedDemoUsdc(raw: unknown, fallback: string): bigint | null {
@@ -291,6 +331,18 @@ export async function POST(request: Request) {
   }
 
   try {
+    const peek = (await request.clone().json().catch(() => null)) as { action?: string } | null;
+    if (
+      peek?.action === "crash_collateral_price" ||
+      peek?.action === "restore_collateral_price"
+    ) {
+      const oracleLimited = checkOracleSimulationRateLimit(request);
+      if (oracleLimited) {
+        metric("demo.action", 1, { outcome: "oracle_rate_limited" });
+        return oracleLimited;
+      }
+    }
+
     const runtime = await loadSpillwayRuntime();
     const res = await executeDemoAction(request, runtime);
     if (res.status >= 400) outcome = `http_${res.status}`;
@@ -301,7 +353,7 @@ export async function POST(request: Request) {
     return Response.json(
       {
         error: "Demo action failed",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: sanitizePublicError(err),
       },
       { status: 500 },
     );

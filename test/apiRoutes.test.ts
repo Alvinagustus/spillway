@@ -5,6 +5,7 @@ import { parseUnits, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   checkDemoRateLimit,
+  checkOracleSimulationRateLimit,
   executeDemoAction,
   resetDemoRateLimitForTest,
 } from "../api/demo/action.js";
@@ -14,6 +15,7 @@ import { buildErc8021Suffix } from "../src/agent/builderCode.js";
 import { SpillwayAgentController } from "../src/agent/controller.js";
 import { toPublicTelemetrySummary, type B20TelemetryRecord } from "../src/b20/telemetry.js";
 import type { SpillwayRuntime } from "../src/server/runtime.js";
+import { sanitizePublicError } from "../src/server/sanitizeError.js";
 
 const POLICY_ID = 1n;
 const RESERVE_FLOOR = parseUnits("50", 6);
@@ -183,6 +185,35 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation 
     assert.ok(limited);
     assert.equal(limited.status, 429);
     assert.ok(limited.headers.get("Retry-After"));
+
+    // Stricter oracle simulation cooldown (2 per 5m)
+    for (let i = 0; i < 2; i++) {
+      assert.equal(
+        checkOracleSimulationRateLimit(
+          new Request("https://app.vercel.app/api/demo/action", {
+            headers: { "x-real-ip": "203.0.113.11" },
+          }),
+          t0 + i * 1000,
+        ),
+        null,
+      );
+    }
+    const oracleLimited = checkOracleSimulationRateLimit(
+      new Request("https://app.vercel.app/api/demo/action", {
+        headers: { "x-real-ip": "203.0.113.11" },
+      }),
+      t0 + 5000,
+    );
+    assert.ok(oracleLimited);
+    assert.equal(oracleLimited.status, 429);
+
+    // Public error sanitizer strips RPC URLs and secret query params
+    const redacted = sanitizePublicError(
+      new Error("HTTP request failed. URL: https://base-sepolia.g.alchemy.com/v2/secret123?api_key=abc"),
+    );
+    assert.equal(redacted.includes("alchemy.com"), false);
+    assert.equal(redacted.includes("secret123"), false);
+    assert.equal(redacted.includes("[redacted-url]"), true);
     resetDemoRateLimitForTest();
   });
 

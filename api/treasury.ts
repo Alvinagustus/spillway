@@ -3,6 +3,7 @@ import { parseAbiItem } from "viem";
 import { serializeHealth, serializePortfolio } from "../src/agent/controller.js";
 import { NON_US_DISCLOSURE } from "../src/compliance/gate.js";
 import { loadSpillwayRuntime } from "../src/server/runtime.js";
+import { sanitizePublicError } from "../src/server/sanitizeError.js";
 
 const REVENUE_ROUTED_EVENT = parseAbiItem(
   "event RevenueRouted(uint256 indexed totalAmount, uint256 toReserve, uint256 toDebtRepayment, uint256 toSurplus, bytes32 indexed memo)",
@@ -83,7 +84,7 @@ export async function GET() {
     return Response.json(
       {
         error: "Treasury runtime unavailable",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: sanitizePublicError(err),
         complianceNotice: NON_US_DISCLOSURE,
       },
       { status: 503 },

@@ -369,4 +369,227 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.equal(recovery.body.agentCycle.afterHealth.creditFrozen, false);
     assert.ok(recovery.body.agentCycle.afterHealth.currentLtvBps < 3000);
   });
+
+  it("POSITIVE STATELESS: preserves 60% OFF_HOURS_HOLD buffer across cold-start controller instances and deploys full buffer on return to LIVE", async () => {
+    const { publicClient, payerAccount, usdc, nvda, treasury, agent, ctx } =
+      await deployX402Fixture(parseUnits("200", 6).toString());
+
+    const offHoursTelemetry: B20TelemetryRecord = {
+      ...mockNvdaTelemetry(),
+      navStatus: "OFF_HOURS_HOLD",
+      navAgeSeconds: 20_000,
+    };
+    const liveTelemetry: B20TelemetryRecord = mockNvdaTelemetry();
+
+    // Cold-start instance #1 (simulates first Vercel serverless request during OFF_HOURS_HOLD)
+    const agentInstance1 = new SpillwayAgentController({
+      publicClient,
+      agentWallet: agent.agentWallet,
+      treasuryAddress: treasury.address,
+      usdcAddress: usdc.address,
+      b20Address: nvda.address,
+      builderCode: agent.builderCode,
+      dataSuffix: agent.dataSuffix,
+      fetchUniverseTelemetry: async () => [offHoursTelemetry],
+      llmAdvisor: async () => null,
+    });
+    const ctx1: IntelServiceContext = {
+      ...ctx,
+      agent: agentInstance1,
+      fetchUniverse: async () => [offHoursTelemetry],
+    };
+
+    // Cycle 1: 200 USDC x402 payment -> 100 operatingReserve + 100 investableSurplus.
+    // Under CAUTION_OFF_HOURS (40% cap), spends 40 USDC and retains 60 USDC (>= 60% buffer).
+    const cycle1Res = await payAndFetchIntel({
+      url: "https://spillway.local/api/intel/NVDAc",
+      payerAccount,
+      publicClient,
+      fetchFn: (req) => handlePaidIntelRequest(req, "NVDAc", ctx1),
+    });
+    assert.equal(cycle1Res.status, 200);
+    assert.equal(cycle1Res.body.agentCycleError, undefined);
+    assert.ok(cycle1Res.body.agentCycle);
+    assert.equal(cycle1Res.body.agentCycle.strategyDecision.regime, "CAUTION_OFF_HOURS");
+    assert.equal(cycle1Res.body.agentCycle.strategyDecision.allocationBps, 4000);
+    assert.equal(
+      parseUnits(cycle1Res.body.agentCycle.strategyDecision.plannedSpendUsdc, 6),
+      40_000_000n,
+    );
+    assert.ok(
+      cycle1Res.body.agentCycle.actions.some(
+        (a: { action: string }) => a.action === "invest_overflow_b20",
+      ),
+    );
+
+    const healthAfterCycle1 = await agentInstance1.readHealth();
+    assert.equal(healthAfterCycle1.operatingReserveRaw, 100_000_000n);
+    assert.ok(healthAfterCycle1.investableSurplusRaw >= 60_000_000n);
+    assert.equal(healthAfterCycle1.investableSurplusRaw, 60_000_000n);
+    assert.equal(healthAfterCycle1.b20RawBalanceRaw, 33_333_333n);
+
+    // Cold-start instance #2 (brand-new controller simulating a second serverless cold start)
+    const agentInstance2 = new SpillwayAgentController({
+      publicClient,
+      agentWallet: agent.agentWallet,
+      treasuryAddress: treasury.address,
+      usdcAddress: usdc.address,
+      b20Address: nvda.address,
+      builderCode: agent.builderCode,
+      dataSuffix: agent.dataSuffix,
+      fetchUniverseTelemetry: async () => [offHoursTelemetry],
+      llmAdvisor: async () => null,
+    });
+
+    // Cycle 2a: direct settleAndRebalance with 0 new revenue must NOT spend the 60 USDC retained buffer
+    const cycle2Idle = await agentInstance2.settleAndRebalance(
+      "cold-start-off-hours-idle",
+      "NVDAc",
+    );
+    assert.equal(cycle2Idle.strategyDecision?.regime, "CAUTION_OFF_HOURS");
+    assert.equal(cycle2Idle.strategyDecision?.plannedSpendUsdcRaw, 0n);
+    assert.equal(
+      cycle2Idle.actions.some((a) => a.action === "invest_overflow_b20"),
+      false,
+    );
+    assert.ok(cycle2Idle.afterHealth.investableSurplusRaw >= 60_000_000n);
+    assert.equal(cycle2Idle.afterHealth.investableSurplusRaw, 60_000_000n);
+
+    // Cycle 2b: new 100 USDC x402 payment processed via agentInstance2 during OFF_HOURS_HOLD.
+    // Must spend 40% of ONLY the newly arrived 100 USDC (<= 40 USDC) and retain >= 120 USDC (60% of 200 cumulative surplus).
+    const ctx2: IntelServiceContext = {
+      ...ctx,
+      priceUsdcAtomic: parseUnits("100", 6).toString(),
+      agent: agentInstance2,
+      fetchUniverse: async () => [offHoursTelemetry],
+    };
+    const cycle2PaidRes = await payAndFetchIntel({
+      url: "https://spillway.local/api/intel/NVDAc",
+      payerAccount,
+      publicClient,
+      fetchFn: (req) => handlePaidIntelRequest(req, "NVDAc", ctx2),
+    });
+    assert.equal(cycle2PaidRes.status, 200);
+    assert.equal(cycle2PaidRes.body.agentCycleError, undefined);
+    assert.ok(cycle2PaidRes.body.agentCycle);
+    assert.equal(cycle2PaidRes.body.agentCycle.strategyDecision.regime, "CAUTION_OFF_HOURS");
+    assert.ok(
+      parseUnits(cycle2PaidRes.body.agentCycle.strategyDecision.plannedSpendUsdc, 6) <=
+        40_000_000n,
+    );
+    assert.equal(
+      parseUnits(cycle2PaidRes.body.agentCycle.strategyDecision.plannedSpendUsdc, 6),
+      40_000_000n,
+    );
+    assert.ok(
+      cycle2PaidRes.body.agentCycle.actions.some(
+        (a: { action: string }) => a.action === "invest_overflow_b20",
+      ),
+    );
+
+    const healthAfterCycle2 = await agentInstance2.readHealth();
+    assert.ok(healthAfterCycle2.investableSurplusRaw >= 120_000_000n);
+    assert.equal(healthAfterCycle2.investableSurplusRaw, 120_000_000n);
+    assert.equal(healthAfterCycle2.b20RawBalanceRaw, 66_666_666n);
+
+    // Cycle 3: telemetry returns to LIVE on a cold-start controller instance.
+    // protectedFloorRaw must be 0n so the full 120 USDC accumulated buffer is deployed (120 / $120 = 1.00000000 NVDAc).
+    const agentInstance3 = new SpillwayAgentController({
+      publicClient,
+      agentWallet: agent.agentWallet,
+      treasuryAddress: treasury.address,
+      usdcAddress: usdc.address,
+      b20Address: nvda.address,
+      builderCode: agent.builderCode,
+      dataSuffix: agent.dataSuffix,
+      fetchUniverseTelemetry: async () => [liveTelemetry],
+      llmAdvisor: async () => null,
+    });
+
+    const liveRecovery = await agentInstance3.settleAndRebalance(
+      "cold-start-live-reopen",
+      "NVDAc",
+    );
+    assert.ok(liveRecovery.strategyDecision);
+    assert.equal(liveRecovery.strategyDecision.regime, "AGGRESSIVE_ACCUMULATE");
+    assert.equal(liveRecovery.strategyDecision.allocationBps, 10_000);
+    assert.equal(liveRecovery.strategyDecision.plannedSpendUsdcRaw, 120_000_000n);
+    assert.ok(liveRecovery.actions.some((a) => a.action === "invest_overflow_b20"));
+    assert.equal(liveRecovery.afterHealth.investableSurplusRaw, 0n);
+    assert.equal(liveRecovery.afterHealth.b20RawBalanceRaw, 166_666_666n);
+  });
+
+  it("POSITIVE EDGE: mid-cycle defensive repayDebt below beforeHealth surplus avoids underflow during OFF_HOURS_HOLD", async () => {
+    const { publicClient, payerAccount, usdc, nvda, nvdaFeed, treasury, agent, ctx } =
+      await deployX402Fixture(parseUnits("200", 6).toString());
+
+    const offHoursTelemetry: B20TelemetryRecord = {
+      ...mockNvdaTelemetry(),
+      navStatus: "OFF_HOURS_HOLD",
+      navAgeSeconds: 20_000,
+    };
+
+    const agentInstance1 = new SpillwayAgentController({
+      publicClient,
+      agentWallet: agent.agentWallet,
+      treasuryAddress: treasury.address,
+      usdcAddress: usdc.address,
+      b20Address: nvda.address,
+      builderCode: agent.builderCode,
+      dataSuffix: agent.dataSuffix,
+      fetchUniverseTelemetry: async () => [offHoursTelemetry],
+      llmAdvisor: async () => null,
+    });
+    const ctx1: IntelServiceContext = {
+      ...ctx,
+      agent: agentInstance1,
+      fetchUniverse: async () => [offHoursTelemetry],
+    };
+
+    const cycle1Res = await payAndFetchIntel({
+      url: "https://spillway.local/api/intel/NVDAc",
+      payerAccount,
+      publicClient,
+      fetchFn: (req) => handlePaidIntelRequest(req, "NVDAc", ctx1),
+    });
+    assert.equal(cycle1Res.status, 200);
+
+    // Spend 10 USDC operating cost and refill via working capital (~25% LTV against ~$40 NVDAc collateral)
+    await agentInstance1.spendOperatingCost(
+      "0x000000000000000000000000000000000000dEaD",
+      parseUnits("10", 6),
+      "opex-off-hours",
+    );
+    const wc = await agentInstance1.ensureWorkingCapital(RESERVE_FLOOR, "wc-off-hours-refill");
+    assert.ok(wc);
+
+    // -50% NAV crash triggers credit freeze (LTV >= 30%)
+    await nvdaFeed.write.updateAnswer([parseUnits("60", 8)]);
+    const frozen = await agentInstance1.readHealth();
+    assert.equal(frozen.creditFrozen, true);
+
+    // Cold-start instance #2 repays 10 USDC debt from the 60 USDC surplus -> current surplus drops to 50 USDC (< before 60 USDC)
+    const agentInstance2 = new SpillwayAgentController({
+      publicClient,
+      agentWallet: agent.agentWallet,
+      treasuryAddress: treasury.address,
+      usdcAddress: usdc.address,
+      b20Address: nvda.address,
+      builderCode: agent.builderCode,
+      dataSuffix: agent.dataSuffix,
+      fetchUniverseTelemetry: async () => [offHoursTelemetry],
+      llmAdvisor: async () => null,
+    });
+    const defended = await agentInstance2.settleAndRebalance(
+      "cold-start-off-hours-repay-defense",
+      "NVDAc",
+    );
+    assert.equal(defended.beforeHealth.investableSurplusRaw, 60_000_000n);
+    assert.ok(defended.actions.some((a) => a.action === "repay_debt_from_surplus"));
+    assert.equal(defended.actions.some((a) => a.action === "invest_overflow_b20"), false);
+    assert.equal(defended.strategyDecision?.plannedSpendUsdcRaw, 0n);
+    assert.equal(defended.afterHealth.debtUsdcRaw, 0n);
+    assert.equal(defended.afterHealth.creditFrozen, false);
+    assert.equal(defended.afterHealth.investableSurplusRaw, 50_000_000n);
+  });
 });

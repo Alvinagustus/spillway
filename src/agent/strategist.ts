@@ -343,8 +343,10 @@ export async function decideOverflowStrategy(args: {
   }
 
   const effectiveGate = classifyRegime(chosen.scored, args.currentLtvBps, args.creditFrozen);
+  const rawFloor = args.retainedBufferFloorRaw ?? 0n;
+  const clampedFloorRaw = rawFloor > 0n ? rawFloor : 0n;
   const protectedFloorRaw =
-    effectiveGate.regime === "CAUTION_OFF_HOURS" ? (args.retainedBufferFloorRaw ?? 0n) : 0n;
+    effectiveGate.regime === "CAUTION_OFF_HOURS" ? clampedFloorRaw : 0n;
   const deployableSurplusRaw =
     args.investableSurplusRaw > protectedFloorRaw
       ? args.investableSurplusRaw - protectedFloorRaw

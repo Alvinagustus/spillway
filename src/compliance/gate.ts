@@ -1,7 +1,12 @@
 export const NON_US_DISCLOSURE =
   "Informational telemetry only; not investment advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer zero shareholder voting rights.";
 
-export function enforceNonUsExecution(request: Request): Response | null {
+export function enforceNonUsExecution(request: Request, chainId = 8453): Response | null {
+  // Testnet execution uses MockUSDC & B20SpecToken (not real securities); keep demo open to all judges including US.
+  if (chainId !== 8453) {
+    return null;
+  }
+
   const country = (request.headers.get("x-vercel-ip-country")?.trim() || "").toUpperCase();
 
   if (country === "US") {
@@ -9,7 +14,7 @@ export function enforceNonUsExecution(request: Request): Response | null {
       {
         error: "Restricted Jurisdiction",
         reason:
-          "Execution is prohibited for US-based persons under Base Stocks Maxxing rules and Regulation S.",
+          "Coinbase Tokenized Stocks on Base mainnet are offered under Regulation S exclusively to eligible non-US persons.",
         complianceNotice: NON_US_DISCLOSURE,
       },
       { status: 451 },

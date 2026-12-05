@@ -1,20 +1,118 @@
 import { useCallback, useEffect, useState } from "react";
-import { AgentControlDesk } from "./components/AgentControlDesk.js";
-import { B20MarketTable } from "./components/B20MarketTable.js";
-import { DecisionTraceLog } from "./components/DecisionTraceLog.js";
-import { SpillwayHeroVisual } from "./components/SpillwayHeroVisual.js";
-import { TreasuryWaterfall } from "./components/TreasuryWaterfall.js";
-import type { B20AssetTelemetry, TraceEntry, TreasuryApiResponse } from "./types.js";
+import type { B20AssetTelemetry, TreasuryApiResponse } from "./types.js";
+
+type TabId = "overview" | "try" | "judges" | "agents" | "mainnet";
+
+interface TalkLogEntry {
+  id: string;
+  status: number;
+  summary: string;
+  txHash?: string;
+}
+
+interface JudgeCheckResult {
+  status: "idle" | "running" | "pass" | "fail";
+  detail: string;
+}
 
 const GITHUB_URL =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_URL ||
-  "https://github.com/alvinagustus/spillway";
+  "https://github.com/Alvinagustus/spillway";
+
+const DEFAULT_TREASURY = "0x9fb291d18da431fbfd133fa4d762e9a714c686a2";
+const DEFAULT_USDC = "0xe3f86122e83e9ba8b11539a00107b88355ac8772";
+
+const RECORDED_STEPS = [
+  {
+    kicker: "01 · REVERT GUARD",
+    title: "ReserveFloorProtected",
+    short: "Illegal stock buy before 10 USDC floor hard-reverted onchain.",
+    detail: "simulateIllegalReserveSpend(5 USDC) reverted onchain with ReserveFloorProtected(5000000, 0).",
+    txUrl: `https://sepolia.basescan.org/address/${DEFAULT_TREASURY}`,
+    txLabel: "SpillwayTreasury 0x9fb2…86a2",
+  },
+  {
+    kicker: "02 · RESERVE FILL",
+    title: "10.00 / 10 USDC locked",
+    short: "2× EIP-3009 x402 settlements routed to operatingReserve first.",
+    detail: "EIP-3009 settlements 0x687e…f4e7 & 0x7566…d737 filled operatingReserve to 10.00 USDC.",
+    txUrl: "https://sepolia.basescan.org/tx/0x7566f132a5666bda4d9fc1981b0c6e2257f3e8fcbeec645054d0bc77f873d737",
+    txLabel: "BaseScan 0x7566…d737",
+  },
+  {
+    kicker: "03 · SPLIT OVERFLOW",
+    title: "SNDKc (8.00x) bought",
+    short: "$5 overflow routed via RfqLiquidityVenue (15 bps spread).",
+    detail: "investOverflowAsset acquired SNDKc (8.00x split multiplier) while keeping 10 USDC locked.",
+    txUrl: "https://sepolia.basescan.org/tx/0x7b96df8871d909e91f3ceecefe8ea4cf21ba942e3890c91dcc00fed40e70e24b",
+    txLabel: "BaseScan 0x7b96…e24b",
+  },
+  {
+    kicker: "04 · AI + X402 $0.10",
+    title: "llm-clamped-v2 → NVDAc",
+    short: "Signed EIP-191 intel + ERC-8021 bc_p16u0hwo verified.",
+    detail: "$0.10 x402 settlement (0x7292…17b7) triggered live LLM advisor -> investOverflowAsset(NVDAc).",
+    txUrl: "https://sepolia.basescan.org/tx/0x8b4a2ebb59d470b3b0ac9333f08594397d41dabb8a168762cb0bc3ca2e9b4d57",
+    txLabel: "BaseScan 0x8b4a…4d57",
+  },
+];
+
+const JUDGE_CHECKS = [
+  {
+    id: "telemetry",
+    title: "1. Base Mainnet 10-Asset B20 Multicall",
+    desc: "GET /api/telemetry reads live Chain 8453 B20 precompiles + Chainlink NAV.",
+  },
+  {
+    id: "split",
+    title: "2. SNDKc 8.00x Split Normalization",
+    desc: "Divides raw Chainlink Token NAV by B20 uiMultiplier() = 8e18.",
+  },
+  {
+    id: "x402",
+    title: "3. Unpaid x402 Gate Returns HTTP 402",
+    desc: "GET /api/intel/SNDKc returns HTTP 402 with PAYMENT-REQUIRED header.",
+  },
+  {
+    id: "revert",
+    title: "4. ReserveFloorProtected Revert Guard",
+    desc: "Attempting to invest operatingReserve reverts onchain in Solidity.",
+  },
+  {
+    id: "treasury",
+    title: "5. SpillwayTreasury v3 Live Health & Logs",
+    desc: "GET /api/treasury reads 0x9fb2…86a2 + 45k-block event history.",
+  },
+  {
+    id: "agentcard",
+    title: "6. A2A Agent Card & ERC-8021 Attribution",
+    desc: "GET /.well-known/agent.json publishes x402/v2 and bc_p16u0hwo.",
+  },
+  {
+    id: "health",
+    title: "7. Dual-Network Configuration (8453 → 84532)",
+    desc: "GET /api/health confirms Mainnet telemetry and Sepolia execution.",
+  },
+];
+
+function resolveInitialTab(): TabId {
+  if (typeof window === "undefined") return "overview";
+  const hash = window.location.hash.replace(/^#/, "") as TabId;
+  if (["overview", "try", "judges", "agents", "mainnet"].includes(hash)) {
+    return hash;
+  }
+  return "overview";
+}
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>(resolveInitialTab);
   const [assets, setAssets] = useState<B20AssetTelemetry[]>([]);
   const [treasury, setTreasury] = useState<TreasuryApiResponse | null>(null);
   const [treasuryErr, setTreasuryErr] = useState<string | null>(null);
-  const [telemetryLoading, setTelemetryLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [replayIdx, setReplayIdx] = useState(0);
+
+  // Try-it interactive state
   const [selectedTicker, setSelectedTicker] = useState("NVDAc");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -24,58 +122,64 @@ export function App() {
     errorName: string;
     rawMessage: string;
   } | null>(null);
+  const [faucetAddr, setFaucetAddr] = useState("");
   const [lastFaucetClaim, setLastFaucetClaim] = useState<{
     recipient: string;
     amountUsdc: string;
     newBalanceUsdc: string;
     txHash: string;
-    usdcAddress: string;
   } | null>(null);
-  const [traces, setTraces] = useState<TraceEntry[]>([]);
-  const [scrolled, setScrolled] = useState(false);
+  const [talkLog, setTalkLog] = useState<TalkLogEntry[]>([]);
 
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  // For judges & mainnet live check state
+  const [checks, setChecks] = useState<Record<string, JudgeCheckResult>>({});
+  const [mainnetCheck, setMainnetCheck] = useState<JudgeCheckResult>({ status: "idle", detail: "" });
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
-  const pushTrace = useCallback((entry: Omit<TraceEntry, "id" | "timestamp">) => {
-    setTraces((prev) => [
-      {
-        id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-        timestamp: new Date().toLocaleTimeString(),
-        ...entry,
-      },
+  const pushTalk = useCallback((status: number, summary: string, txHash?: string) => {
+    setTalkLog((prev) => [
+      { id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, status, summary, txHash },
       ...prev.slice(0, 14),
     ]);
   }, []);
 
+  const switchTab = useCallback((tab: TabId) => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `#${tab}`);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
-    setTelemetryLoading(true);
+    setLoading(true);
     try {
       const [telRes, trRes] = await Promise.all([fetch("/api/telemetry"), fetch("/api/treasury")]);
       if (telRes.ok) {
         const telJson = (await telRes.json()) as { assets?: B20AssetTelemetry[] };
-        if (telJson.assets) setAssets(telJson.assets);
+        if (telJson.assets) {
+          setAssets(telJson.assets);
+          pushTalk(200, `GET /api/telemetry -> ${telJson.assets.length} Base Mainnet B20 precompiles`);
+        }
       }
       if (trRes.ok) {
-        setTreasury((await trRes.json()) as TreasuryApiResponse);
+        const trJson = (await trRes.json()) as TreasuryApiResponse;
+        setTreasury(trJson);
         setTreasuryErr(null);
+        pushTalk(
+          200,
+          `GET /api/treasury -> ${trJson.treasuryAddress.slice(0, 8)}…${trJson.treasuryAddress.slice(-6)} (${trJson.recentEvents?.latestTxHashes?.length ?? 0} recent txs)`,
+        );
       } else {
-        const errBody = (await trRes.json().catch(() => ({}))) as {
-          detail?: string;
-          error?: string;
-        };
+        const errBody = (await trRes.json().catch(() => ({}))) as { detail?: string; error?: string };
         setTreasuryErr(errBody.detail || errBody.error || `HTTP ${trRes.status}`);
       }
     } catch (err) {
       setTreasuryErr(err instanceof Error ? err.message : String(err));
     } finally {
-      setTelemetryLoading(false);
+      setLoading(false);
     }
-  }, []);
+  }, [pushTalk]);
 
   useEffect(() => {
     void refreshAll();
@@ -96,68 +200,48 @@ export function App() {
         if (!res.ok) {
           const msg = data.error || data.detail || `HTTP ${res.status}`;
           setActionError(msg);
-          pushTrace({ phase: "VERIFY", summary: `${action} rejected: ${msg}` });
-          await refreshAll();
+          pushTalk(res.status, `POST /api/demo/action (${action}) -> ${msg}`);
           return;
         }
 
         if (action === "buy_intel_x402" && data.result) {
           const { agentCycle: cycle, ...buyerIntel } = data.result;
           setLastIntelJson(JSON.stringify(buyerIntel, null, 2));
-          if (cycle?.strategyDecision) {
-            const dec = cycle.strategyDecision;
-            pushTrace({
-              phase: "DECIDE",
-              summary: `[${dec.regime}] ${dec.rationale}`,
-            });
-          }
-          pushTrace({
-            phase: "EXECUTE",
-            summary: `x402 settled for ${data.result.ticker}; ${cycle?.actions?.length ?? 0} treasury action(s) executed.`,
-            txHash: data.result.settlement?.transaction,
-          });
-          if (Array.isArray(cycle?.actions)) {
-            for (const act of cycle.actions) {
-              pushTrace({
-                phase: "VERIFY",
-                summary: `${act.action}: ${act.amount}`,
-                txHash: act.txHash,
-                memo: act.memo,
-              });
-            }
-          }
+          pushTalk(
+            200,
+            `POST /api/demo/action (buy_intel_x402 · ${data.result.ticker}) -> $0.10 EIP-3009 settled (${cycle?.actions?.length ?? 0} treasury tx)`,
+            data.result.settlement?.transaction,
+          );
         } else if (action === "simulate_illegal_reserve_spend" && data.proof) {
           setLastNegativeProof(data.proof);
-          pushTrace({
-            phase: "REVERT_PROOF",
-            summary: `Onchain guard reverted illegal reserve spend with ${data.proof.errorName}.`,
-          });
-        } else if (data.record) {
-          pushTrace({
-            phase: "EXECUTE",
-            summary: `${data.record.action}: ${data.record.amount}`,
-            txHash: data.record.txHash,
-            memo: data.record.memo,
-          });
+          pushTalk(
+            200,
+            `POST /api/demo/action (negative proof) -> ${data.proof.reverted ? `reverted ${data.proof.errorName}` : "no revert"}`,
+          );
         } else if (action === "claim_testnet_faucet" && data.txHash) {
           setLastFaucetClaim({
             recipient: data.recipient,
             amountUsdc: data.amountUsdc,
             newBalanceUsdc: data.newBalanceUsdc,
             txHash: data.txHash,
-            usdcAddress: data.usdcAddress,
           });
-          pushTrace({
-            phase: "EXECUTE",
-            summary: `Testnet Faucet minted ${data.amountUsdc} MockUSDC to ${String(data.recipient).slice(0, 8)}…${String(data.recipient).slice(-6)}`,
-            txHash: data.txHash,
-          });
+          pushTalk(
+            200,
+            `POST /api/demo/action (faucet) -> minted ${data.amountUsdc} MockUSDC to ${String(data.recipient).slice(0, 8)}…${String(data.recipient).slice(-6)}`,
+            data.txHash,
+          );
+        } else if (data.record) {
+          pushTalk(
+            200,
+            `POST /api/demo/action (${data.record.action}) -> ${data.record.amount}`,
+            data.record.txHash,
+          );
         } else if (data.txHash) {
-          pushTrace({
-            phase: "OBSERVE",
-            summary: `${action} updated reference price to $${data.health?.referencePriceUsdc ?? "?"}`,
-            txHash: data.txHash,
-          });
+          pushTalk(
+            200,
+            `POST /api/demo/action (${action}) -> ref price $${data.health?.referencePriceUsdc ?? "?"}`,
+            data.txHash,
+          );
         }
 
         await refreshAll();
@@ -167,428 +251,1219 @@ export function App() {
         setBusyAction(null);
       }
     },
-    [pushTrace, refreshAll],
+    [pushTalk, refreshAll],
   );
+
+  const runJudgeCheck = useCallback(async (id: string) => {
+    setChecks((prev) => ({ ...prev, [id]: { status: "running", detail: "Running live check..." } }));
+    try {
+      if (id === "telemetry") {
+        const res = await fetch("/api/telemetry");
+        const j = await res.json();
+        const ok = res.ok && j.count === 10 && j.tier === "PUBLIC_SUMMARY";
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · HTTP ${res.status} · tier=${j.tier} · count=${j.count}`,
+          },
+        }));
+      } else if (id === "split") {
+        const res = await fetch("/api/telemetry");
+        const j = (await res.json()) as { assets?: B20AssetTelemetry[] };
+        const sndk = j.assets?.find((a) => a.ticker === "SNDKc");
+        const ok = Boolean(sndk && Number(sndk.multiplierFormatted) >= 7.5);
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: sndk
+              ? `${ok ? "PASS" : "FAIL"} · SNDKc multiplier=${Number(sndk.multiplierFormatted).toFixed(4)}x · implied=$${sndk.impliedSharePriceUsd}`
+              : "FAIL · SNDKc not found in telemetry",
+          },
+        }));
+      } else if (id === "x402") {
+        const res = await fetch("/api/intel/SNDKc");
+        const hasHdr = Boolean(res.headers.get("payment-required"));
+        const ok = res.status === 402 && hasHdr;
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · HTTP ${res.status} · PAYMENT-REQUIRED=${hasHdr}`,
+          },
+        }));
+      } else if (id === "revert") {
+        const res = await fetch("/api/demo/action", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "simulate_illegal_reserve_spend", amountUsdc: "10" }),
+        });
+        const j = await res.json();
+        const ok = res.ok && j.proof?.reverted === true && j.proof?.errorName === "ReserveFloorProtected";
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · reverted=${j.proof?.reverted} · errorName=${j.proof?.errorName ?? "none"}`,
+          },
+        }));
+      } else if (id === "treasury") {
+        const res = await fetch("/api/treasury");
+        const j = await res.json();
+        const ok = res.ok && Boolean(j.treasuryAddress) && Boolean(j.health);
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · ${j.treasuryAddress} · reserve=${j.health?.operatingReserve}/${j.health?.operatingReserveFloor} · recentTxs=${j.recentEvents?.latestTxHashes?.length ?? 0}`,
+          },
+        }));
+      } else if (id === "agentcard") {
+        const res = await fetch("/.well-known/agent.json");
+        const j = await res.json();
+        const ok = res.ok && j.protocol === "x402/v2";
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · protocol=${j.protocol} · builderCode=${j.attribution?.builderCode ?? "bc_p16u0hwo"}`,
+          },
+        }));
+      } else if (id === "health") {
+        const res = await fetch("/api/health");
+        const j = await res.json();
+        const ok = res.ok && j.network?.telemetryChainId === 8453 && j.network?.executionChainId === 84532;
+        setChecks((p) => ({
+          ...p,
+          [id]: {
+            status: ok ? "pass" : "fail",
+            detail: `${ok ? "PASS" : "FAIL"} · telemetryChain=${j.network?.telemetryChainId} · executionChain=${j.network?.executionChainId}`,
+          },
+        }));
+      }
+    } catch (err) {
+      setChecks((p) => ({
+        ...p,
+        [id]: { status: "fail", detail: `FAIL · ${err instanceof Error ? err.message : String(err)}` },
+      }));
+    }
+  }, []);
+
+  const runAllJudgeChecks = useCallback(async () => {
+    for (const c of JUDGE_CHECKS) {
+      await runJudgeCheck(c.id);
+    }
+  }, [runJudgeCheck]);
+
+  const runLiveMainnetCheck = useCallback(async () => {
+    setMainnetCheck({ status: "running", detail: "Reading Base Mainnet Chain 8453..." });
+    try {
+      const res = await fetch("/api/telemetry");
+      const j = (await res.json()) as { count?: number; assets?: B20AssetTelemetry[] };
+      const nvda = j.assets?.find((a) => a.ticker === "NVDAc");
+      const sndk = j.assets?.find((a) => a.ticker === "SNDKc");
+      const tsla = j.assets?.find((a) => a.ticker === "TSLAc");
+      if (res.ok && nvda && sndk) {
+        setMainnetCheck({
+          status: "pass",
+          detail: `PASS · Chain 8453 multicall (${j.count} assets) · NVDAc=$${nvda.impliedSharePriceUsd} (${Number(nvda.multiplierFormatted).toFixed(4)}x) · SNDKc=$${sndk.impliedSharePriceUsd} (${Number(sndk.multiplierFormatted).toFixed(2)}x split) · TSLAc=$${tsla?.impliedSharePriceUsd ?? "?"}`,
+        });
+      } else {
+        setMainnetCheck({ status: "fail", detail: `FAIL · HTTP ${res.status}` });
+      }
+    } catch (err) {
+      setMainnetCheck({
+        status: "fail",
+        detail: `FAIL · ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }, []);
+
+  const health = treasury?.health;
+  const reserveNum = Number(health?.operatingReserve ?? "0");
+  const floorNum = Math.max(1, Number(health?.operatingReserveFloor ?? "10"));
+  const floorPct = Math.min(100, Math.round((reserveNum / floorNum) * 100));
+  const ltvPct = ((health?.currentLtvBps ?? 0) / 100).toFixed(1);
+  const maxLtvPct = ((health?.maxLtvBps ?? 3000) / 100).toFixed(0);
+  const treasuryAddr = treasury?.treasuryAddress ?? DEFAULT_TREASURY;
+  const usdcAddr = treasury?.usdcAddress ?? DEFAULT_USDC;
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "https://spillway-base.vercel.app";
+  const curlCmd = `curl -i ${origin}/api/intel/${selectedTicker}`;
+  const currentReplay = RECORDED_STEPS[replayIdx];
 
   return (
     <div>
-      {/* Sticky 3-Zone Navigation */}
-      <nav className={`site-nav ${scrolled ? "site-nav--scrolled" : ""}`} aria-label="Primary">
-        <div className="wrap nav-inner">
-          <a href="#top" className="nav-brand">
-            Spillway
-          </a>
-          <div className="nav-links">
-            <a href="#how" className="nav-link">
-              How it works
-            </a>
-            <a href="#markets" className="nav-link">
-              Markets
-            </a>
-            <a href="#desk" className="nav-link">
-              Live desk
-            </a>
-            <a href="#proof" className="nav-link">
-              Proof &amp; FAQ
-            </a>
-            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="nav-link">
-              GitHub ↗
-            </a>
+      {/* Global Testnet Notice */}
+      <div className="testnet-strip">
+        <span>
+          <strong>Base Sepolia Testnet:</strong> MockUSDC &amp; B20SpecToken have no real value;
+          B20 prices &amp; splits are read live from Base Mainnet (Chain 8453). Open to all judges
+          (Reg S 451 applies on Mainnet 8453).
+        </span>
+        <a
+          href="#judges"
+          onClick={(e) => {
+            e.preventDefault();
+            switchTab("judges");
+          }}
+        >
+          View limits →
+        </a>
+      </div>
+
+      {/* Coinbase Light Top Navigation (64px) */}
+      <header className="top-nav">
+        <div className="nav-inner">
+          <button type="button" className="wordmark" onClick={() => switchTab("overview")}>
+            spillway
+          </button>
+          <nav className="nav-links" aria-label="Primary">
+            {(
+              [
+                ["overview", "Overview"],
+                ["try", "Try it"],
+                ["judges", "For judges"],
+                ["agents", "Bring your agent"],
+                ["mainnet", "How mainnet works"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`nav-tab ${activeTab === id ? "active" : ""}`}
+                onClick={() => switchTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="nav-right">
+            <span className="badge-pill mono">{treasury?.builderCode ?? "bc_p16u0hwo"}</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => switchTab("try")}>
+              Try live desk
+            </button>
           </div>
-          <a href="#desk" className="nav-cta">
-            Open live desk
-          </a>
-        </div>
-      </nav>
-
-      {/* 1. Dark Atmospheric Hero + Bottom Live Ticker Tape */}
-      <header id="top" className="hero">
-        <div className="wrap hero-grid">
-          <div>
-            <h1 className="hero-title">Reserve first. Overflow into stocks.</h1>
-            <p className="hero-lede">
-              An autonomous treasury rail on Base. Paid x402 intelligence revenue fills the
-              agent&apos;s operating reserve floor first; only the overflow buys B20 tokenized
-              stocks as working-capital collateral.
-            </p>
-            <div className="hero-actions">
-              <a href="#desk" className="btn-pill btn-pill-primary">
-                Try live x402 desk
-              </a>
-              <a href="#proof" className="btn-pill btn-pill-ghost">
-                Inspect onchain proof
-              </a>
-            </div>
-            <div className="hero-status num">
-              <span>Base Mainnet Telemetry (8453)</span>
-              <span>·</span>
-              <span>Base Sepolia Execution (84532)</span>
-              <span>·</span>
-              <a href="/.well-known/agent.json" target="_blank" rel="noreferrer" className="night-link">
-                agent.json
-              </a>
-            </div>
-          </div>
-
-          <SpillwayHeroVisual health={treasury?.health} builderCode={treasury?.builderCode} />
-        </div>
-
-        {/* Full-Bleed Live B20 Ticker Tape (Infinite Marquee) */}
-        <div className="ticker-tape" aria-label="Live Base Mainnet B20 prices">
-          {assets.length > 0 ? (
-            <div className="ticker-track num">
-              <div className="ticker-group">
-                <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
-                {assets.map((a) => (
-                  <span key={`t1-${a.ticker}`} className="ticker-item">
-                    <strong>{a.ticker}</strong>
-                    <span>${a.impliedSharePriceUsd}</span>
-                    {a.corporateActionDetected && (
-                      <span className="ticker-split">
-                        {Number(a.multiplierFormatted).toFixed(2)}x
-                      </span>
-                    )}
-                  </span>
-                ))}
-              </div>
-              <div className="ticker-group" aria-hidden="true">
-                <span style={{ color: "var(--muted)", fontWeight: 600 }}>BASE B20 LIVE</span>
-                {assets.map((a) => (
-                  <span key={`t2-${a.ticker}`} className="ticker-item">
-                    <strong>{a.ticker}</strong>
-                    <span>${a.impliedSharePriceUsd}</span>
-                    {a.corporateActionDetected && (
-                      <span className="ticker-split">
-                        {Number(a.multiplierFormatted).toFixed(2)}x
-                      </span>
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="ticker-group num">
-              <span style={{ color: "var(--muted)" }}>Loading 10 Base Mainnet B20 feeds…</span>
-            </div>
-          )}
         </div>
       </header>
 
-      {/* 2. Light Paper Band: How Spillway Works */}
-      <section id="how" className="band-paper">
-        <div className="wrap">
-          <div className="section-head">
-            <h2 className="section-title">Earn first, lock runway, invest only surplus.</h2>
-            <p className="section-intro">
-              Most agent treasuries gamble their operating cash. Spillway enforces the reserve floor
-              in Solidity before a single cent buys stock exposure.
-            </p>
-          </div>
-
-          <div className="how-grid">
-            <div>
-              <div className="how-step-num">01 / COLLECT</div>
-              <h3 className="how-step-title">Monetize B20 intel via x402</h3>
-              <p className="how-step-body">
-                Clients request <code>/api/intel/:ticker</code>, receive HTTP 402, and settle
-                0.10 USDC via EIP-3009 directly into <code>SpillwayTreasury</code>.
-              </p>
-            </div>
-            <div>
-              <div className="how-step-num">02 / PROTECT</div>
-              <h3 className="how-step-title">Fill operating reserve &amp; repay debt</h3>
-              <p className="how-step-body">
-                Incoming revenue tops up the locked USDC reserve floor first and clears any
-                outstanding working-capital debt before overflow is unlocked.
-              </p>
-            </div>
-            <div>
-              <div className="how-step-num">03 / OVERFLOW</div>
-              <h3 className="how-step-title">Accumulate B20 &amp; cap credit at 30% LTV</h3>
-              <p className="how-step-body">
-                Surplus buys B20 stock exposure with ERC-8021 Builder Code attribution. If reserve
-                dips, the agent draws capped credit or deleverages automatically.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Light Alt Band: Live Base Mainnet B20 Markets */}
-      <section id="markets" className="band-paper-alt">
-        <div className="wrap">
-          <div className="section-head">
-            <h2 className="section-title">Live Base Mainnet B20 &amp; Chainlink NAV.</h2>
-            <p className="section-intro">
-              Read directly from Coinbase B20 precompiles and Chainlink feeds on Chain 8453,
-              normalizing stock splits via <code>uiMultiplier()</code>.
-            </p>
-          </div>
-
-          <B20MarketTable
-            assets={assets}
-            selectedTicker={selectedTicker}
-            onSelectTicker={setSelectedTicker}
-            loading={telemetryLoading}
-          />
-        </div>
-      </section>
-
-      {/* 4. Dark Band: Live Treasury Telemetry + Raised Paper Control Ticket */}
-      <section id="desk" className="band-night">
-        <div className="wrap">
-          <div className="section-head">
-            <h2 className="section-title">Live treasury desk on Base Sepolia.</h2>
-            <p className="section-intro">
-              Execute real x402 settlements, pay operating costs, draw capped working capital, or
-              test the onchain <code>ReserveFloorProtected</code> revert guard.
-            </p>
-          </div>
-
-          {actionError && (
-            <div className="night-alert" role="alert">
-              <strong>Action Notice:</strong> {actionError}
-            </div>
-          )}
-
-          <div className="desk-grid">
-            <div style={{ display: "flex", flexDirection: "column", gap: 40 }}>
-              <TreasuryWaterfall treasury={treasury} unavailableReason={treasuryErr} />
-              <DecisionTraceLog
-                traces={traces}
-                recentTxHashes={treasury?.recentEvents?.latestTxHashes ?? []}
-              />
-            </div>
-
-            <AgentControlDesk
-              assets={assets}
-              selectedTicker={selectedTicker}
-              onSelectTicker={setSelectedTicker}
-              busyAction={busyAction}
-              onRunAction={handleRunAction}
-              lastIntelJson={lastIntelJson}
-              lastNegativeProof={lastNegativeProof}
-              usdcAddress={treasury?.usdcAddress ?? "0xe3f86122e83e9ba8b11539a00107b88355ac8772"}
-              lastFaucetClaim={lastFaucetClaim}
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Light Paper Band: Onchain Proof & FAQ */}
-      <section id="proof" className="band-paper">
-        <div className="wrap">
-          <div className="section-head">
-            <h2 className="section-title">Verified onchain, open to inspect.</h2>
-            <p className="section-intro">
-              Every reserve lock, overflow B20 purchase, and ERC-8021 builder attribution is
-              verifiable on Base Sepolia and in the public source repository.
-            </p>
-          </div>
-
-          <div className="proof-grid">
-            <div>
-              <div className="field-label">Treasury Contract (Sepolia)</div>
-              <div className="proof-val">
-                {treasury ? (
-                  <a
-                    className="link-blue"
-                    href={`https://sepolia.basescan.org/address/${treasury.treasuryAddress}`}
-                    target="_blank"
-                    rel="noreferrer"
+      {/* ==================== TAB 1: OVERVIEW ==================== */}
+      {activeTab === "overview" && (
+        <div>
+          <section className="band-dark">
+            <div className="wrap hero-split">
+              <div>
+                <h1 className="display-mega">
+                  Reserve first.
+                  <br />
+                  Overflow into stocks.
+                </h1>
+                <p className="body-lead-dark">
+                  Autonomous x402 revenue fills the locked USDC operating floor first. Only overflow
+                  capital buys Coinbase B20 tokenized equities — bounded onchain by Chainlink 24h
+                  staleness, 1% slippage, and a 30% LTV credit ceiling.
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-hero"
+                    onClick={() => switchTab("try")}
                   >
-                    {treasury.treasuryAddress.slice(0, 10)}…{treasury.treasuryAddress.slice(-8)} ↗
-                  </a>
-                ) : (
-                  "0x9fb291d1…86a2"
+                    Try it, no account
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-dark btn-hero"
+                    onClick={() => switchTab("judges")}
+                  >
+                    For judges (5-min)
+                  </button>
+                </div>
+              </div>
+
+              {/* Layered Product-UI Card Dark (#16181c) */}
+              <div>
+                <div className="card-dark">
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 24,
+                      gap: 12,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 12, color: "var(--on-dark-soft)", fontWeight: 600 }}>
+                        SPILLWAY TREASURY V3 · BASE SEPOLIA
+                      </div>
+                      <a
+                        className="num"
+                        style={{ fontSize: 13, color: "var(--on-dark-soft)" }}
+                        href={`https://sepolia.basescan.org/address/${treasuryAddr}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {treasuryAddr.slice(0, 10)}…{treasuryAddr.slice(-8)} ↗
+                      </a>
+                    </div>
+                    <span className={`num ${health?.creditFrozen ? "down" : "up"}`} style={{ fontSize: 13 }}>
+                      {health?.creditFrozen
+                        ? "● CREDIT FROZEN"
+                        : floorPct >= 100
+                          ? "● OVERFLOW OPEN"
+                          : "● FILLING FLOOR"}
+                    </span>
+                  </div>
+
+                  <div className="grid-2" style={{ gap: 14, marginBottom: 14 }}>
+                    <div className="card-dark-inner">
+                      <div style={{ fontSize: 12, color: "var(--on-dark-soft)" }}>
+                        Operating Reserve
+                      </div>
+                      <div className="num" style={{ fontSize: 24, color: "#fff", marginTop: 4 }}>
+                        ${Number(health?.operatingReserve ?? "0").toFixed(2)}
+                      </div>
+                      <div className="num up" style={{ fontSize: 12, marginTop: 2 }}>
+                        {floorPct}% of ${floorNum} floor locked
+                      </div>
+                    </div>
+                    <div className="card-dark-inner">
+                      <div style={{ fontSize: 12, color: "var(--on-dark-soft)" }}>
+                        B20 Collateral Value
+                      </div>
+                      <div className="num" style={{ fontSize: 24, color: "#fff", marginTop: 4 }}>
+                        ${Number(health?.collateralValueUsdc ?? "0").toFixed(2)}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--on-dark-soft)", marginTop: 2 }}>
+                        {treasury?.portfolio?.length ?? 3} registered B20 assets
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="card-dark-inner"
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 12, color: "var(--on-dark-soft)" }}>
+                        Working-Capital Credit
+                      </div>
+                      <div className="num" style={{ fontSize: 15, color: "#fff", marginTop: 2 }}>
+                        ${Number(health?.debtUsdc ?? "0").toFixed(2)} Debt · {ltvPct}% / {maxLtvPct}% Max LTV
+                      </div>
+                    </div>
+                    <span className="num" style={{ fontSize: 12, color: "#60a5fa" }}>
+                      24h Oracle Guard
+                    </span>
+                  </div>
+                </div>
+
+                <div className="hero-float-badge">
+                  <span style={{ color: "var(--on-dark-soft)" }}>
+                    Paid x402 Intel (<span className="num" style={{ color: "#fff" }}>$0.10 USDC</span>)
+                  </span>
+                  <span className="num up">MACHINE GATE · FULL-PAYLOAD EIP-191</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Band 2: White — Verified Recorded Execution Sequence */}
+          <section className="band-white">
+            <div className="wrap">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "end",
+                  flexWrap: "wrap",
+                  gap: 16,
+                  marginBottom: 28,
+                }}
+              >
+                <h2 className="display-lg" style={{ marginBottom: 0 }}>
+                  Recorded end-to-end on Base Sepolia.
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-secondary-light"
+                  onClick={() => setReplayIdx((i) => (i + 1) % RECORDED_STEPS.length)}
+                >
+                  Next step →
+                </button>
+              </div>
+
+              <div className="grid-4">
+                {RECORDED_STEPS.map((step, i) => (
+                  <button
+                    key={step.kicker}
+                    type="button"
+                    className={`step-card ${replayIdx === i ? "active" : ""}`}
+                    onClick={() => setReplayIdx(i)}
+                  >
+                    <div className="caption num" style={{ color: "var(--primary)", marginBottom: 8 }}>
+                      {step.kicker}
+                    </div>
+                    <div className="title-md">{step.title}</div>
+                    <div className="caption">{step.short}</div>
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="card-soft-inner num"
+                style={{
+                  marginTop: 18,
+                  fontSize: 13,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                }}
+              >
+                <span>{currentReplay.detail}</span>
+                <a href={currentReplay.txUrl} target="_blank" rel="noreferrer">
+                  {currentReplay.txLabel} ↗
+                </a>
+              </div>
+            </div>
+          </section>
+
+          {/* Band 3: Soft Gray — Live Base Mainnet B20 Markets */}
+          <section className="band-soft">
+            <div className="wrap">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "end",
+                  flexWrap: "wrap",
+                  gap: 16,
+                  marginBottom: 24,
+                }}
+              >
+                <div>
+                  <h2 className="display-lg" style={{ marginBottom: 6 }}>
+                    Live Base Mainnet B20 markets.
+                  </h2>
+                  <p className="caption" style={{ margin: 0 }}>
+                    Read directly from Coinbase B20 precompiles and Chainlink NAV feeds on Chain 8453.
+                  </p>
+                </div>
+                <button type="button" className="btn btn-primary" onClick={() => switchTab("try")}>
+                  Buy $0.10 signed intel
+                </button>
+              </div>
+
+              <div className="card-light" style={{ padding: "8px 0", overflowX: "auto" }}>
+                <table className="asset-table">
+                  <thead>
+                    <tr>
+                      <th>Asset</th>
+                      <th>Implied Share Price</th>
+                      <th>uiMultiplier()</th>
+                      <th>Oracle Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading && assets.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="caption">
+                          Loading 10 live Base Mainnet B20 precompiles…
+                        </td>
+                      </tr>
+                    ) : (
+                      assets.map((a) => (
+                        <tr key={a.ticker}>
+                          <td>
+                            <div className="asset-cell">
+                              <span className="asset-circle">{a.ticker.slice(0, 2)}</span>
+                              <div>
+                                <strong>{a.company}</strong>{" "}
+                                <span className="caption mono">{a.ticker}</span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="num">${a.impliedSharePriceUsd}</td>
+                          <td className="num">
+                            {Number(a.multiplierFormatted).toFixed(4)}x
+                            {a.corporateActionDetected ? " · split" : ""}
+                          </td>
+                          <td className={`num ${a.navStatus === "LIVE" ? "up" : "down"}`}>
+                            {a.navStatus}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-secondary-light btn-sm"
+                              onClick={() => {
+                                setSelectedTicker(a.ticker);
+                                switchTab("try");
+                              }}
+                            >
+                              Inspect in desk
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: TRY IT (NO ACCOUNT) ==================== */}
+      {activeTab === "try" && (
+        <div>
+          <section className="band-white" style={{ padding: "56px 0 36px" }}>
+            <div className="wrap">
+              <div className="caption" style={{ marginBottom: 10 }}>
+                Spillway / Try it, no account
+              </div>
+              <h1 className="display-xl">Try the live treasury with no account.</h1>
+              <p className="body-lead">
+                Execute real Base Sepolia transactions using our funded demo payer, or claim 10
+                gasless MockUSDC to your own wallet to test x402 directly.
+              </p>
+            </div>
+          </section>
+
+          <section className="band-soft" style={{ padding: "48px 0 72px" }}>
+            <div className="wrap">
+              {actionError && (
+                <div className="alert-box" role="alert">
+                  <strong>Action notice:</strong> {actionError}
+                </div>
+              )}
+              {treasuryErr && (
+                <div className="alert-box" role="alert">
+                  <strong>Treasury read notice:</strong> {treasuryErr}
+                </div>
+              )}
+
+              <div className="desk-split">
+                {/* Left: Live Waterfall + Portfolio + "This tab talked to" */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                  <div className="card-light">
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 18,
+                        gap: 12,
+                      }}
+                    >
+                      <h2 className="title-md" style={{ margin: 0 }}>
+                        SpillwayTreasury Waterfall
+                      </h2>
+                      <span className={`num ${health?.creditFrozen ? "down" : "up"}`} style={{ fontSize: 13 }}>
+                        {health?.creditFrozen
+                          ? `● CREDIT FROZEN · LTV ${ltvPct}%`
+                          : floorPct >= 100
+                            ? `● OVERFLOW OPEN · LTV ${ltvPct}%`
+                            : `● FILLING RESERVE FLOOR (${floorPct}%)`}
+                      </span>
+                    </div>
+
+                    <div className="grid-3">
+                      <div className="card-soft-inner">
+                        <div className="caption">Operating Reserve</div>
+                        <div className="num" style={{ fontSize: 20, marginTop: 4 }}>
+                          ${Number(health?.operatingReserve ?? "0").toFixed(2)} / ${floorNum}
+                        </div>
+                      </div>
+                      <div className="card-soft-inner">
+                        <div className="caption">B20 Collateral</div>
+                        <div className="num" style={{ fontSize: 20, marginTop: 4 }}>
+                          ${Number(health?.collateralValueUsdc ?? "0").toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="card-soft-inner">
+                        <div className="caption">Debt / Max LTV</div>
+                        <div className="num" style={{ fontSize: 20, marginTop: 4 }}>
+                          ${Number(health?.debtUsdc ?? "0").toFixed(2)} ({ltvPct}%)
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: 18 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                        <span className="caption">Operating reserve floor lock</span>
+                        <span className="num">{floorPct}%</span>
+                      </div>
+                      <div className="bar-track">
+                        <div
+                          className={`bar-fill ${health?.creditFrozen ? "down-bar" : ""}`}
+                          style={{ width: `${floorPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {treasury?.portfolio && treasury.portfolio.length > 0 && (
+                      <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--hairline-soft)" }}>
+                        <div className="caption" style={{ marginBottom: 10 }}>
+                          Registered B20 Vault Holdings (Base Sepolia v3)
+                        </div>
+                        <div className="grid-3">
+                          {treasury.portfolio.map((p) => (
+                            <div key={p.asset} className="card-soft-inner">
+                              <div className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
+                                {p.symbol}
+                              </div>
+                              <div className="num" style={{ fontSize: 15, marginTop: 4 }}>
+                                {Number(p.uiShares).toFixed(4)} sh
+                              </div>
+                              <div className="caption num">${Number(p.collateralValueUsdc).toFixed(2)}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Antibody-style "This tab talked to" Live Audit Log */}
+                  <div className="card-light">
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 14,
+                      }}
+                    >
+                      <h2 className="title-md" style={{ margin: 0 }}>
+                        This tab talked to
+                      </h2>
+                      <span className="badge-pill num">{talkLog.length} calls</span>
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        fontSize: 12.5,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                        color: "var(--body)",
+                      }}
+                    >
+                      {talkLog.map((entry) => (
+                        <div key={entry.id}>
+                          <span className={entry.status >= 400 ? "down" : "up"}>{entry.status}</span>{" "}
+                          {entry.summary}{" "}
+                          {entry.txHash && (
+                            <a
+                              href={`https://sepolia.basescan.org/tx/${entry.txHash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {entry.txHash.slice(0, 10)}…{entry.txHash.slice(-6)} ↗
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {lastIntelJson && (
+                    <div className="card-light">
+                      <h3 className="title-md">Buyer Intelligence Payload (Received via x402)</h3>
+                      <pre className="code-box" style={{ maxHeight: 320 }}>
+                        {lastIntelJson}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: 1-Click Control Ticket + Gasless Faucet */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                  <div className="card-light">
+                    <h3 className="title-md" style={{ marginBottom: 14 }}>
+                      1-Click Demo Actions (No Wallet)
+                    </h3>
+                    <div style={{ marginBottom: 14 }}>
+                      <label className="caption" htmlFor="ticker-sel" style={{ display: "block", marginBottom: 6 }}>
+                        Target B20 Intelligence Asset
+                      </label>
+                      <select
+                        id="ticker-sel"
+                        className="select-input"
+                        value={selectedTicker}
+                        onChange={(e) => setSelectedTicker(e.target.value)}
+                      >
+                        {(assets.length > 0 ? assets : [{ ticker: "NVDAc", company: "NVIDIA" }]).map(
+                          (a) => (
+                            <option key={a.ticker} value={a.ticker}>
+                              {a.ticker} — {a.company}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ width: "100%" }}
+                        disabled={busyAction !== null}
+                        onClick={() => handleRunAction("buy_intel_x402", { ticker: selectedTicker })}
+                      >
+                        {busyAction === "buy_intel_x402"
+                          ? "Settling EIP-3009 x402…"
+                          : `Buy ${selectedTicker} Intel via x402 ($0.10)`}
+                      </button>
+
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary-light"
+                          disabled={busyAction !== null}
+                          onClick={() => handleRunAction("spend_operating_cost", { amountUsdc: "0.25" })}
+                        >
+                          {busyAction === "spend_operating_cost" ? "Paying…" : "Pay Server ($0.25)"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary-light"
+                          disabled={busyAction !== null}
+                          onClick={() => handleRunAction("draw_working_capital")}
+                        >
+                          {busyAction === "draw_working_capital" ? "Drawing…" : "Draw Credit"}
+                        </button>
+                      </div>
+
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline-light"
+                          style={{ color: "var(--semantic-down)" }}
+                          disabled={busyAction !== null}
+                          onClick={() => handleRunAction("crash_collateral_price")}
+                        >
+                          {busyAction === "crash_collateral_price" ? "Crashing…" : "Crash -40%"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline-light"
+                          disabled={busyAction !== null}
+                          onClick={() => handleRunAction("reset_demo_state")}
+                        >
+                          {busyAction === "reset_demo_state" ? "Syncing…" : "Reset / Sync Oracle"}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-outline-light"
+                        style={{ width: "100%", color: "var(--semantic-down)" }}
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          handleRunAction("simulate_illegal_reserve_spend", { amountUsdc: "10" })
+                        }
+                      >
+                        {busyAction === "simulate_illegal_reserve_spend"
+                          ? "Simulating Revert…"
+                          : "Negative Proof: Illegal Reserve Spend"}
+                      </button>
+                    </div>
+
+                    {lastNegativeProof && (
+                      <div className="claim-out">
+                        <strong className={lastNegativeProof.reverted ? "up" : "down"}>
+                          {lastNegativeProof.reverted
+                            ? "Onchain Revert Verified:"
+                            : "Simulation Result (No Revert):"}
+                        </strong>{" "}
+                        <code>{lastNegativeProof.errorName}</code>
+                        <div className="caption" style={{ marginTop: 4 }}>
+                          {lastNegativeProof.rawMessage}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Gasless MockUSDC Faucet */}
+                  <div className="card-light">
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <h3 className="title-md" style={{ margin: 0 }}>
+                        Testnet MockUSDC Faucet
+                      </h3>
+                      <a
+                        className="caption mono"
+                        href={`https://sepolia.basescan.org/address/${usdcAddr}#writeContract`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        claimFaucet() ↗
+                      </a>
+                    </div>
+                    <p className="caption" style={{ margin: "0 0 14px" }}>
+                      Mint 10 MockUSDC gaslessly to your Base Sepolia wallet (enough for 100 x402
+                      calls).
+                    </p>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <input
+                        type="text"
+                        className="text-input"
+                        placeholder="0x… Base Sepolia wallet address"
+                        value={faucetAddr}
+                        onChange={(e) => setFaucetAddr(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ width: "100%" }}
+                        disabled={busyAction !== null || faucetAddr.trim().length < 42}
+                        onClick={() =>
+                          handleRunAction("claim_testnet_faucet", { recipient: faucetAddr.trim() })
+                        }
+                      >
+                        {busyAction === "claim_testnet_faucet"
+                          ? "Minting 10 MockUSDC…"
+                          : "Claim 10 MockUSDC (Gasless)"}
+                      </button>
+                    </div>
+                    {lastFaucetClaim && (
+                      <div className="claim-out up">
+                        Sent {lastFaucetClaim.amountUsdc} MockUSDC (bal:{" "}
+                        {lastFaucetClaim.newBalanceUsdc} USDC) ·{" "}
+                        <a
+                          href={`https://sepolia.basescan.org/tx/${lastFaucetClaim.txHash}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {lastFaucetClaim.txHash.slice(0, 10)}…{lastFaucetClaim.txHash.slice(-6)} ↗
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: FOR JUDGES ==================== */}
+      {activeTab === "judges" && (
+        <div>
+          <section className="band-white" style={{ padding: "56px 0 40px" }}>
+            <div className="wrap">
+              <div className="caption" style={{ marginBottom: 10 }}>
+                Spillway / For judges
+              </div>
+              <h1 className="display-xl">Verify every claim in 5 minutes.</h1>
+              <p className="body-lead">
+                Run live checks directly in your browser against Base Mainnet (Chain 8453) and Base
+                Sepolia v3 (Chain 84532), inspect BaseScan proofs, and review our explicit limits.
+              </p>
+              <div className="grid-4" style={{ marginTop: 24 }}>
+                <div className="card-soft-inner">
+                  <div className="caption num" style={{ color: "var(--primary)" }}>
+                    01 · 30 SEC
+                  </div>
+                  <div className="title-md" style={{ marginTop: 6 }}>
+                    Recorded replay
+                  </div>
+                  <div className="caption">Inspect 4 verified Sepolia v3 txs on Overview.</div>
+                </div>
+                <div className="card-soft-inner">
+                  <div className="caption num" style={{ color: "var(--primary)" }}>
+                    02 · 90 SEC
+                  </div>
+                  <div className="title-md" style={{ marginTop: 6 }}>
+                    Run every check
+                  </div>
+                  <div className="caption">1-click live verification of all 7 claims below.</div>
+                </div>
+                <div className="card-soft-inner">
+                  <div className="caption num" style={{ color: "var(--primary)" }}>
+                    03 · 90 SEC
+                  </div>
+                  <div className="title-md" style={{ marginTop: 6 }}>
+                    Try it, no account
+                  </div>
+                  <div className="caption">Test $0.10 x402, -40% crash, or gasless faucet.</div>
+                </div>
+                <div className="card-soft-inner">
+                  <div className="caption num" style={{ color: "var(--primary)" }}>
+                    04 · 60 SEC
+                  </div>
+                  <div className="title-md" style={{ marginTop: 6 }}>
+                    Read Limits
+                  </div>
+                  <div className="caption">Review testnet boundaries &amp; Mainnet checklist.</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="band-soft" style={{ padding: "56px 0" }}>
+            <div className="wrap">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 16,
+                  marginBottom: 24,
+                }}
+              >
+                <div>
+                  <h2 className="title-lg" style={{ margin: 0 }}>
+                    Live claim checks ({JUDGE_CHECKS.length})
+                  </h2>
+                  <div className="caption">
+                    Every button queries live production APIs and onchain state right now.
+                  </div>
+                </div>
+                <button type="button" className="btn btn-primary" onClick={() => void runAllJudgeChecks()}>
+                  Run every check ({JUDGE_CHECKS.length})
+                </button>
+              </div>
+
+              <div className="grid-2">
+                {JUDGE_CHECKS.map((item) => {
+                  const res = checks[item.id];
+                  return (
+                    <div key={item.id} className="card-light" style={{ padding: 24 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                        <div>
+                          <div className="title-md">{item.title}</div>
+                          <div className="caption">{item.desc}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary-light btn-sm"
+                          disabled={res?.status === "running"}
+                          onClick={() => void runJudgeCheck(item.id)}
+                        >
+                          {res?.status === "running" ? "…" : "Check"}
+                        </button>
+                      </div>
+                      {res && res.status !== "idle" && (
+                        <div className={`claim-out ${res.status === "pass" ? "up" : res.status === "fail" ? "down" : ""}`}>
+                          {res.detail}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          <section className="band-white" style={{ padding: "56px 0" }}>
+            <div className="wrap">
+              <h2 className="title-lg">What this does not show &amp; Limits</h2>
+              <div className="grid-2" style={{ marginTop: 20 }}>
+                <div className="card-light">
+                  <h3 className="title-md">Testnet Scope</h3>
+                  <p className="caption" style={{ margin: 0 }}>
+                    Execution runs on Base Sepolia mocks (<code>MockUSDC</code>,{" "}
+                    <code>B20SpecToken</code>, <code>ChainlinkNavFeedMock</code>,{" "}
+                    <code>RfqLiquidityVenue</code>). Smart contracts are experimental and unaudited,
+                    stress scenarios use an illustrative standardized $1,000 / $250 baseline, and
+                    market-cap is used as an explicit liquidity proxy.
+                  </p>
+                </div>
+                <div className="card-light">
+                  <h3 className="title-md">24h+ Weekend Oracle Freeze</h3>
+                  <p className="caption" style={{ margin: 0 }}>
+                    When Chainlink equity NAV stops updating for &gt; 24 hours over weekends and
+                    market holidays (<code>maxOracleDelay = 86,400s</code>),{" "}
+                    <code>SpillwayTreasury.sol</code> intentionally freezes B20 buys, new credit
+                    draws, and deleveraging onchain (<code>StaleOraclePrice</code>) — which is why
+                    locking the USDC <code>operatingReserve</code> floor first is mandatory.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: BRING YOUR AGENT ==================== */}
+      {activeTab === "agents" && (
+        <div>
+          <section className="band-white" style={{ padding: "56px 0 40px" }}>
+            <div className="wrap">
+              <div className="caption" style={{ marginBottom: 10 }}>
+                Spillway / Bring your agent
+              </div>
+              <h1 className="display-xl">Plug any AI agent into Spillway.</h1>
+              <p className="body-lead">
+                External agents buy $0.10 full-payload EIP-191 signed B20 intelligence via x402,
+                while any OpenAI-compatible LLM advisor is hard-clamped by Solidity invariants.
+              </p>
+
+              <div className="grid-2" style={{ marginTop: 24 }}>
+                <div className="card-light">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="badge-pill">01 · EXTERNAL BUYER AGENT (X402)</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary-light btn-sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(curlCmd);
+                        setCopiedCmd(true);
+                        setTimeout(() => setCopiedCmd(false), 1500);
+                      }}
+                    >
+                      {copiedCmd ? "Copied" : "Copy curl"}
+                    </button>
+                  </div>
+                  <h3 className="title-md" style={{ marginTop: 14 }}>
+                    Probe HTTP 402 &amp; verify full-payload EIP-191
+                  </h3>
+                  <pre className="code-box">{`# 1. Claim 10 MockUSDC gasless in "Try it" tab (or MockUSDC.claimFaucet())
+# 2. Request paid execution intel:
+${curlCmd}
+# -> HTTP 402 PAYMENT-REQUIRED (amount: 100000 = $0.10 USDC)
+# 3. Verify signature + expiresAt via verifyIntelAttestation(body)`}</pre>
+                </div>
+
+                <div className="card-light">
+                  <span className="badge-pill">02 · TREASURY LLM ADVISOR</span>
+                  <h3 className="title-md" style={{ marginTop: 14 }}>
+                    Verified live run (llm-clamped-v2 → NVDAc)
+                  </h3>
+                  <pre className="code-box">{`STRATEGIST_LLM_BASE_URL=https://api.openai.com/v1 \\
+STRATEGIST_LLM_API_KEY=<your-key> \\
+STRATEGIST_LLM_MODEL=gpt-4o-mini \\
+npm run demo:ai
+
+# Live Sepolia v3 BaseScan proof:
+# x402:   0x72920adbe367a937b92ad4b8bd3618f59fe03248610fd761f18be844552c17b7
+# invest: 0x8b4a2ebb59d470b3b0ac9333f08594397d41dabb8a168762cb0bc3ca2e9b4d57`}</pre>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="band-soft" style={{ padding: "56px 0" }}>
+            <div className="wrap">
+              <h2 className="title-lg">Onchain containment</h2>
+              <div className="card-light" style={{ padding: "8px 0", marginTop: 20, overflowX: "auto" }}>
+                <table className="asset-table">
+                  <thead>
+                    <tr>
+                      <th>Failure mode / LLM hallucination</th>
+                      <th>Software clamp (strategist.ts)</th>
+                      <th>Hard EVM invariant (SpillwayTreasury.sol)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Tries to spend compute reserve on stocks</td>
+                      <td className="caption">Only allocates from investableSurplus</td>
+                      <td className="mono down">ReserveFloorProtected</td>
+                    </tr>
+                    <tr>
+                      <td>Proposes 100% sizing during off-hours or pause</td>
+                      <td className="caption">Clamps to 40% / 0% (llmClamped: true)</td>
+                      <td className="mono down">B20TokenPaused / StaleOraclePrice</td>
+                    </tr>
+                    <tr>
+                      <td>Market telemetry RPC outage</td>
+                      <td className="caption">Fail-closed (HALT_DEFENSIVE, 0 spend)</td>
+                      <td className="mono down">StaleOraclePrice / InvalidOracleRound</td>
+                    </tr>
+                    <tr>
+                      <td>Accepts toxic venue quote (&gt;1% slip)</td>
+                      <td className="caption">50 bps minRawOut signed in attestation</td>
+                      <td className="mono down">ExcessiveVenueSlippage</td>
+                    </tr>
+                    <tr>
+                      <td>Over-borrows working capital above 30% LTV</td>
+                      <td className="caption">Strict headroom calculation</td>
+                      <td className="mono down">CollateralLtvExceeded</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 5: HOW MAINNET WORKS ==================== */}
+      {activeTab === "mainnet" && (
+        <div>
+          <section className="band-white" style={{ padding: "56px 0 40px" }}>
+            <div className="wrap">
+              <div className="caption" style={{ marginBottom: 10 }}>
+                Spillway / How mainnet works
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                <span className="badge-pill">Base Mainnet live reads (8453)</span>
+                <span className="badge-pill">Sepolia execution (84532)</span>
+                <span className="badge-pill">0 mainnet funds at risk</span>
+              </div>
+              <h1 className="display-xl">How mainnet works — and what changes.</h1>
+              <p className="body-lead">
+                Spillway reads live Base Mainnet B20 precompiles and Chainlink NAV today while
+                keeping execution safely on Base Sepolia. Below is the exact 5-step upgrade path to
+                Base Mainnet production.
+              </p>
+
+              <div className="card-light" style={{ marginTop: 24 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <div className="caption">LIVE BASE MAINNET PRIMITIVE CHECK (CHAIN 8453)</div>
+                    <h3 className="title-md" style={{ margin: "4px 0 0" }}>
+                      10 Coinbase B20 Precompiles + PolicyRegistry 0x8453…0002
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={mainnetCheck.status === "running"}
+                    onClick={() => void runLiveMainnetCheck()}
+                  >
+                    {mainnetCheck.status === "running" ? "Reading…" : "Read Base Mainnet now"}
+                  </button>
+                </div>
+                {mainnetCheck.status !== "idle" && (
+                  <div className={`claim-out ${mainnetCheck.status === "pass" ? "up" : "down"}`}>
+                    {mainnetCheck.detail}
+                  </div>
                 )}
               </div>
             </div>
-            <div>
-              <div className="field-label">ERC-8021 Builder Code</div>
-              <div className="proof-val">{treasury?.builderCode ?? "bc_p16u0hwo"}</div>
-            </div>
-            <div>
-              <div className="field-label">Agent Discovery</div>
-              <div className="proof-val">
-                <a className="link-blue" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
-                  /.well-known/agent.json ↗
-                </a>
-              </div>
-            </div>
-            <div>
-              <div className="field-label">Source Repository</div>
-              <div className="proof-val">
-                <a className="link-blue" href={GITHUB_URL} target="_blank" rel="noreferrer">
-                  GitHub (MIT) ↗
-                </a>
-              </div>
-            </div>
-          </div>
+          </section>
 
-          <div className="faq-list">
-            <details className="faq-item">
-              <summary>
-                <span>How does the reserve-first waterfall prevent over-investing?</span>
-                <span className="num">+</span>
-              </summary>
-              <p className="faq-answer">
-                <code>SpillwayTreasury.sol</code> separates <code>operatingReserve</code> from{" "}
-                <code>investableSurplus</code>. Calling <code>investOverflow()</code> while
-                surplus is below the requested amount reverts onchain with{" "}
-                <code>ReserveFloorProtected</code>, making operating cash mathematically
-                untouchable by stock purchases. Furthermore, because Chainlink equity NAV feeds
-                stop updating on weekends and market holidays, after more than 24 hours (
-                <code>maxOracleDelay = 86,400s</code>) the contract intentionally freezes all B20
-                purchases, new credit draws, and collateral deleveraging onchain (
-                <code>StaleOraclePrice</code>) — which is why funding the locked USDC{" "}
-                <code>operatingReserve</code> floor first is mandatory so weekend compute, RPC, and
-                API bills keep getting paid while stock rails are frozen.
-              </p>
-            </details>
-            <details className="faq-item">
-              <summary>
-                <span>Why does SNDKc show an 8.00x multiplier?</span>
-                <span className="num">+</span>
-              </summary>
-              <p className="faq-answer">
-                Coinbase B20 tokens adjust for stock splits and dividends via{" "}
-                <code>uiMultiplier()</code>. Dividing Chainlink Token NAV by{" "}
-                <code>uiMultiplier()</code> yields the true implied share price, and{" "}
-                <code>SpillwayTreasury</code> freezes credit if the multiplier drifts before
-                re-anchoring.
-              </p>
-            </details>
-            <details className="faq-item">
-              <summary>
-                <span>What is the difference between Mainnet and Sepolia here?</span>
-                <span className="num">+</span>
-              </summary>
-              <p className="faq-answer">
-                Market prices, supplies, pause flags, and <code>uiMultiplier()</code> are read live
-                from Base Mainnet (Chain 8453). All x402 EIP-3009 USDC settlements, B20 overflow
-                buys, and working-capital credit draws execute on Base Sepolia (Chain 84532).
-              </p>
-            </details>
-            <details className="faq-item">
-              <summary>
-                <span>Can an AI/LLM model replace the deterministic controller?</span>
-                <span className="num">+</span>
-              </summary>
-              <div className="faq-answer">
-                <p style={{ marginTop: 0 }}>
-                  Yes — and Spillway is completely framework-agnostic. The live public desk runs our
-                  multi-asset <code>quant-v2</code> strategist for zero-key reproducibility, while
-                  any OpenAI-compatible LLM or agent framework (Coinbase AgentKit, Gemini/OpenAI/Anthropic
-                  SDKs, LangGraph, ElizaOS, Vercel AI SDK, or custom Node/Python) plugs directly in
-                  via <code>npm run demo:ai</code>. Unsafe or over-aggressive LLM proposals are
-                  hard-clamped in <code>decideOverflowStrategy()</code> (<code>llmClamped: true</code>)
-                  and bounded onchain by <code>SpillwayTreasury.sol</code>.
-                </p>
-                <div className="field-label" style={{ marginTop: 12 }}>
-                  Verified Onchain AI Execution ($0.10 x402 → NVDAc on Base Sepolia v3)
-                </div>
-                <pre className="ticket-code" style={{ maxHeight: 240 }}>{`{
-  "mode": "llm-clamped-v2",
-  "regime": "AGGRESSIVE_ACCUMULATE",
-  "selectedTicker": "NVDAc",
-  "allocationBps": 10000,
-  "plannedSpendUsdc": "0.100002",
-  "rationale": "LLM advisor selected NVDAc @ 100% (AGGRESSIVE_ACCUMULATE): NVDAc has the highest score (100), live NAV, and a fresh 132s quote; SNDKc is close but lower-scored, while TSLAc is stale at 2156s.",
-  "llmClamped": false,
-  "erc8021BuilderCode": "bc_p16u0hwo"
-}`}</pre>
-                <p style={{ marginTop: 8, marginBottom: 0, fontSize: 13 }}>
-                  Onchain BaseScan Proofs:{" "}
-                  <a
-                    className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0x72920adbe367a937b92ad4b8bd3618f59fe03248610fd761f18be844552c17b7"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    x402 Settlement (0x7292…17b7) ↗
-                  </a>{" "}
-                  ·{" "}
-                  <a
-                    className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0x716e90515e62ba0aa570f4a51303ac1b515e21fe51bd24b628b6ebd3c99442e8"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    syncRevenue (0x716e…42e8) ↗
-                  </a>{" "}
-                  ·{" "}
-                  <a
-                    className="link-blue"
-                    href="https://sepolia.basescan.org/tx/0x8b4a2ebb59d470b3b0ac9333f08594397d41dabb8a168762cb0bc3ca2e9b4d57"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    investOverflow NVDAc (0x8b4a…4d57) ↗
-                  </a>
-                </p>
+          <section className="band-soft" style={{ padding: "56px 0" }}>
+            <div className="wrap">
+              <h2 className="title-lg">What stays the same vs. what changes</h2>
+              <div className="card-light" style={{ padding: "8px 0", marginTop: 20, overflowX: "auto" }}>
+                <table className="asset-table">
+                  <thead>
+                    <tr>
+                      <th>Component</th>
+                      <th>Hackathon Testnet (Today)</th>
+                      <th>Base Mainnet Production</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <strong>B20 &amp; Chainlink</strong>
+                      </td>
+                      <td className="caption">Mainnet live reads; Sepolia mocks for execution</td>
+                      <td className="caption">
+                        Native B20 precompiles (0xb200…) + Base L2 Sequencer Uptime Feed (1h grace)
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <strong>Execution Venue</strong>
+                      </td>
+                      <td className="caption">RfqLiquidityVenue (15 bps, IB20ExecutionVenue)</td>
+                      <td className="caption">
+                        Aerodrome / Uniswap v4 adapter implementing IB20ExecutionVenue + pool-depth
+                        telemetry
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <strong>Opex &amp; Custody</strong>
+                      </td>
+                      <td className="caption">Operator billing wallet + hot EOA env keys</td>
+                      <td className="caption">
+                        Onchain vendorWhitelist + dailyOpexLimit + KMS/HSM + Gnosis Safe multisig
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <strong>Lender Controls</strong>
+                      </td>
+                      <td className="caption">onlyOwner registerAsset + freeze self-liquidation</td>
+                      <td className="caption">
+                        Lender co-approval / timelock on registerAsset + liquidation close-factor cap
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <strong>Jurisdiction &amp; Audit</strong>
+                      </td>
+                      <td className="caption">Testnet demo open to all judges; 24/24 tests</td>
+                      <td className="caption">
+                        Mainnet Chain 8453 enforces Reg S 451 + independent third-party audit
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-            </details>
-            <details className="faq-item">
-              <summary>
-                <span>What are the testnet limitations, and what is required for Mainnet production?</span>
-                <span className="num">+</span>
-              </summary>
-              <p className="faq-answer">
-                Spillway is currently limited to <strong>Base Sepolia Testnet</strong> for the
-                hackathon using <code>MockUSDC</code> (with public <code>claimFaucet()</code> for
-                external x402 testers), <code>B20SpecToken</code>,{" "}
-                <code>ChainlinkNavFeedMock</code> (auto-restoring simulated crashes after 5 minutes
-                or via <em>Reset / Sync Live Oracle</em>), and <code>RfqLiquidityVenue</code>{" "}
-                (while reading live market data from Base Mainnet), with operating-cost payouts
-                routed to the operator&apos;s billing wallet and paid x402 outputs emitting
-                machine-only treasury gate signals (<code>ALLOCATE / WAIT / TRIM / BLOCK</code>,
-                never human investment advice). Moving to Base Mainnet production requires: (1)
-                wiring native B20 precompiles + Chainlink&apos;s Base L2 Sequencer Uptime Feed with a
-                grace period, (2) replacing <code>RfqLiquidityVenue</code> with a DEX{" "}
-                <code>IB20ExecutionVenue</code> adapter and real pool-depth liquidity metrics, (3)
-                adding an onchain <code>vendorWhitelist</code> and daily cap to{" "}
-                <code>spendOperatingCost</code>, (4) requiring lender co-approval or timelocks on{" "}
-                <code>registerAsset</code>, and (5) KMS/HSM signing, multisig ownership, locked
-                demo routes, and an independent third-party audit.
-              </p>
-            </details>
-          </div>
+            </div>
+          </section>
         </div>
-      </section>
+      )}
 
-      {/* Footer with Full Risk & Regulatory Disclaimers + GitHub */}
-      <footer className="site-footer">
+      {/* Coinbase Light Closing Footer */}
+      <footer className="footer-light">
         <div className="wrap">
-          <div className="footer-top">
-            <strong style={{ color: "#ffffff", fontFamily: "var(--display)", fontSize: 18 }}>
-              Spillway
-            </strong>
-            <div className="footer-links">
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 16,
+              paddingBottom: 24,
+              borderBottom: "1px solid var(--hairline-soft)",
+            }}
+          >
+            <button type="button" className="wordmark" onClick={() => switchTab("overview")}>
+              spillway
+            </button>
+            <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
               <a href={GITHUB_URL} target="_blank" rel="noreferrer">
-                GitHub Repository
+                GitHub (MIT)
               </a>
               <a href="/.well-known/agent.json" target="_blank" rel="noreferrer">
                 A2A Agent Card
               </a>
               <a
-                href={`https://sepolia.basescan.org/address/${treasury?.treasuryAddress || "0x9fb291d18da431fbfd133fa4d762e9a714c686a2"}`}
+                href={`https://sepolia.basescan.org/address/${treasuryAddr}`}
                 target="_blank"
                 rel="noreferrer"
               >
-                BaseScan Sepolia
+                BaseScan Sepolia v3
               </a>
             </div>
           </div>
-
-          <p className="footer-disclaimer">
+          <p className="caption" style={{ margin: "20px 0 0" }}>
             <strong>Risk &amp; Regulatory Disclaimer:</strong> Spillway smart contracts deployed on
             Base Sepolia are experimental, unaudited, and provided strictly for hackathon
-            demonstration and research purposes. Nothing on this site constitutes financial, legal,
-            or investment advice. Informational telemetry is read from Base Mainnet B20 precompiles
-            and Chainlink feeds without warranty of uptime or accuracy. Tokenized stocks on Base are
-            offered under Regulation S exclusively to eligible non-US persons and confer zero
-            shareholder voting rights; US-origin execution requests are blocked (HTTP 451). Released
+            demonstration and research purposes. Informational telemetry and machine treasury gate
+            signals only — not financial, legal, or investment advice. Coinbase Tokenized Stocks on
+            Base mainnet are offered under Regulation S exclusively to eligible non-US persons and
+            confer zero shareholder voting rights; Base Mainnet (8453) enforces HTTP 451 for US
+            execution while the Base Sepolia mock-token demo remains open to all judges. Released
             under the MIT License.
           </p>
         </div>

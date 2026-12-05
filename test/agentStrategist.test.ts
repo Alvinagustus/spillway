@@ -111,6 +111,32 @@ describe("Multi-Asset B20 Strategist — Intel-Driven Sizing & LLM Safety Clampi
     assert.equal(decision.allocationBps, 4000);
     assert.equal(decision.plannedSpendUsdc, "40");
     assert.equal(decision.retainedBufferUsdc, "60");
+
+    // Second consecutive cycle during OFF_HOURS_HOLD preserves the prior 60 USDC retained buffer
+    const secondCycle = await decideOverflowStrategy({
+      universe,
+      registeredAssets: registered,
+      investableSurplusRaw: parseUnits("60", 6),
+      retainedBufferFloorRaw: parseUnits("60", 6),
+      currentLtvBps: 0,
+      creditFrozen: false,
+    });
+    assert.equal(secondCycle.plannedSpendUsdcRaw, 0n);
+    assert.equal(secondCycle.retainedBufferUsdc, "60");
+  });
+
+  it("fails closed (HALT_DEFENSIVE, 0 spend) when live market telemetry universe is empty", async () => {
+    const registered = [makeRegistered("NVDAc", NVDA_ADDR)];
+    const decision = await decideOverflowStrategy({
+      universe: [],
+      registeredAssets: registered,
+      investableSurplusRaw: parseUnits("100", 6),
+      currentLtvBps: 0,
+      creditFrozen: false,
+    });
+    assert.equal(decision.regime, "HALT_DEFENSIVE");
+    assert.equal(decision.plannedSpendUsdcRaw, 0n);
+    assert.equal(decision.selectedTicker, null);
   });
 
   it("halts allocation (0%) when STALE_HEARTBEAT or creditFrozen is active", async () => {

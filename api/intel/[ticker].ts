@@ -28,7 +28,8 @@ export async function GET(request: Request) {
   const startedAt = performance.now();
   let outcome = "success";
 
-  const blocked = enforceNonUsExecution(request);
+  const chainId = Number(process.env.CHAIN_ID || "84532");
+  const blocked = enforceNonUsExecution(request, chainId);
   if (blocked) {
     metric("x402.intel.request", 1, { outcome: "blocked_jurisdiction" });
     return blocked;

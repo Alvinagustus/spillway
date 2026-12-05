@@ -213,7 +213,7 @@ export async function executeDemoAction(
   runtime: SpillwayRuntime,
   deps?: DemoActionDeps,
 ): Promise<Response> {
-  const blocked = enforceNonUsExecution(request);
+  const blocked = enforceNonUsExecution(request, runtime.chainId);
   if (blocked) return blocked;
 
   const expectedToken = process.env.DEMO_ACTION_TOKEN?.trim();
@@ -464,7 +464,8 @@ export async function POST(request: Request) {
   const startedAt = performance.now();
   let outcome = "success";
 
-  const blocked = enforceNonUsExecution(request);
+  const chainId = Number(process.env.CHAIN_ID || "84532");
+  const blocked = enforceNonUsExecution(request, chainId);
   if (blocked) {
     metric("demo.action", 1, { outcome: "blocked_jurisdiction" });
     return blocked;

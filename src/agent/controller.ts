@@ -204,6 +204,7 @@ export class SpillwayAgentController {
   readonly minOverflowInvestUsdc: bigint;
   readonly fetchUniverseTelemetry: () => Promise<B20TelemetryRecord[]>;
   readonly llmAdvisor?: LlmStrategyAdvisor;
+  private offHoursRetainedBufferRaw = 0n;
 
   constructor(cfg: SpillwayAgentConfig) {
     this.publicClient = cfg.publicClient;
@@ -399,6 +400,7 @@ export class SpillwayAgentController {
       creditFrozen: current.creditFrozen,
       preferredTicker,
       llmAdvisor: this.llmAdvisor,
+      retainedBufferFloorRaw: this.offHoursRetainedBufferRaw,
     });
 
     if (
@@ -423,6 +425,14 @@ export class SpillwayAgentController {
     }
 
     const afterHealth = await this.readHealth();
+    if (strategyDecision.regime === "CAUTION_OFF_HOURS") {
+      this.offHoursRetainedBufferRaw = afterHealth.investableSurplusRaw;
+    } else if (
+      strategyDecision.regime === "AGGRESSIVE_ACCUMULATE" ||
+      strategyDecision.regime === "MEASURED_ACCUMULATE"
+    ) {
+      this.offHoursRetainedBufferRaw = 0n;
+    }
     return {
       builderCode: this.builderCode,
       beforeHealth,

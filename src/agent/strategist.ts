@@ -251,31 +251,18 @@ export async function decideOverflowStrategy(args: {
   creditFrozen: boolean;
   preferredTicker?: string;
   llmAdvisor?: LlmStrategyAdvisor;
+  retainedBufferFloorRaw?: bigint;
 }): Promise<StrategyDecision> {
   const scoredAll = scoreB20Universe(args.universe, args.currentLtvBps);
   const scoreBySymbol = new Map(scoredAll.map((c) => [c.ticker.toUpperCase(), c]));
   const preferredMainnetTicker = scoredAll[0]?.ticker ?? null;
 
+  // Fail-closed: only registered assets with live market telemetry (never synthetic fallback scores) are eligible
   const healthyRegistered = args.registeredAssets
     .filter((pos) => !pos.paused && !pos.oracleStale && !pos.multiplierStale)
-    .map((pos) => {
+    .flatMap((pos) => {
       const scored = scoreBySymbol.get(pos.symbol.toUpperCase());
-      const fallback: ScoredB20Candidate = scored ?? {
-        ticker: pos.symbol,
-        company: pos.symbol,
-        compositeScore: 65,
-        freshnessScore: 30,
-        liquidityDepthScore: 15,
-        safetyScore: 15,
-        headroomScore: 5,
-        navStatus: "LIVE",
-        navAgeSeconds: 60,
-        isTransfersPaused: false,
-        impliedSharePriceUsd: formatUnits(pos.impliedSharePriceUsdcRaw, 6),
-        marketCapUsd: "1000000.00",
-        corporateActionDetected: false,
-      };
-      return { pos, scored: fallback };
+      return scored ? [{ pos, scored }] : [];
     })
     .filter((entry) => !entry.scored.isTransfersPaused && entry.scored.navStatus !== "STALE_HEARTBEAT")
     .sort(
@@ -297,7 +284,7 @@ export async function decideOverflowStrategy(args: {
       retainedBufferUsdc: formatUnits(args.investableSurplusRaw, 6),
       rationale: args.creditFrozen
         ? "Treasury creditFrozen active; holding 100% of surplus in USDC until LTV or oracle state recovers."
-        : "No registered B20 asset has a fresh, unpaused oracle; holding 100% of surplus in USDC.",
+        : "Live market telemetry unavailable or no registered B20 asset has a fresh, unpaused oracle; holding 100% of surplus in USDC (fail-closed).",
       rankings: scoredAll.slice(0, 5),
       llmClamped: false,
     };
@@ -356,7 +343,13 @@ export async function decideOverflowStrategy(args: {
   }
 
   const effectiveGate = classifyRegime(chosen.scored, args.currentLtvBps, args.creditFrozen);
-  const plannedSpendUsdcRaw = (args.investableSurplusRaw * BigInt(finalAllocationBps)) / 10_000n;
+  const protectedFloorRaw =
+    effectiveGate.regime === "CAUTION_OFF_HOURS" ? (args.retainedBufferFloorRaw ?? 0n) : 0n;
+  const deployableSurplusRaw =
+    args.investableSurplusRaw > protectedFloorRaw
+      ? args.investableSurplusRaw - protectedFloorRaw
+      : 0n;
+  const plannedSpendUsdcRaw = (deployableSurplusRaw * BigInt(finalAllocationBps)) / 10_000n;
   const retainedRaw = args.investableSurplusRaw - plannedSpendUsdcRaw;
 
   return {

@@ -293,16 +293,17 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation 
     const runtime = await createMockRuntime();
     const deps = { getBaseOracleAnswer8: async () => BASE_NAV_8 };
 
-    const usRes = await executeDemoAction(
+    // Testnet runtime (not chain 8453) allows US judges; Base Mainnet runtime (chain 8453) blocks US with 451
+    const usMainnetRes = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {
         method: "POST",
         headers: { "x-vercel-ip-country": "US" },
         body: JSON.stringify({ action: "buy_intel_x402" }),
       }),
-      runtime,
+      { ...runtime, chainId: 8453 },
       deps,
     );
-    assert.equal(usRes.status, 451);
+    assert.equal(usMainnetRes.status, 451);
 
     const buy1 = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {

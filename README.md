@@ -71,7 +71,7 @@ Every USDC entering `SpillwayTreasury` (via `depositRevenue` or x402 direct sett
   * Implied UI share price: `(oracleAnswer * 1e18 * 1e6) / (uiMultiplier * 10**oracleDecimals)`
 * **Onchain Staleness & Round Guards (`_readFreshOracle`):** Reverts `InvalidOracleRound` if `answer <= 0 || updatedAt == 0 || answeredInRound < roundId || updatedAt > block.timestamp`, and reverts `StaleOraclePrice` if `block.timestamp - updatedAt > maxOracleDelay` (`86,400s` Chainlink heartbeat).
 * **Pluggable `IB20ExecutionVenue` + Oracle Slippage Ceiling:** Spot B20 buys (`investOverflowAsset`) and deleverage sells (`deleverageAsset`) execute through `IB20ExecutionVenue` (`RfqLiquidityVenue.sol` with `15 bps` spread and its own `maxOracleDelay` guard on Base Sepolia; replaceable by an Aerodrome/Uniswap v4 adapter on Mainnet). `SpillwayTreasury` independently cross-checks actual venue fill balances against Chainlink NAV within `maxSlippageBps = 100` (1.00%), reverting `ExcessiveVenueSlippage` on toxic quotes or sandwich attacks.
-* **Corporate-Action Split Race Protection (`syncMultiplierAnchor`):** Snapshots `priceAnchorMultiplier = b20.uiMultiplier()` and `anchorRoundId = roundId`. If `uiMultiplier()` changes during an onchain stock split, affected collateral freezes (`StalePriceAfterMultiplierChange`) until Chainlink advances `roundId > anchorRoundId` and `onlyOwner` executes `syncMultiplierAnchor(asset)`.
+* **Corporate-Action Multiplier Guard (`syncMultiplierAnchor`):** Snapshots `priceAnchorMultiplier = b20.uiMultiplier()` and `anchorRoundId = roundId`. If `uiMultiplier()` changes during an onchain stock split, affected collateral freezes (`StalePriceAfterMultiplierChange`) until `onlyOwner` re-anchors via `syncMultiplierAnchor(asset)` against a fresh Chainlink round.
 * **Strict LTV Ceiling, Isolated Zero-Debt Accumulation & Crash Recovery:** When `debtUsdc == 0`, an unhealthy/paused secondary B20 asset never contaminates overflow purchases into healthy registered B20s; `drawWorkingCapital` verifies `_requireHeldCollateralHealthy()` across all held assets and enforces `_ceilDiv(projectedDebt * 10_000, healthyCollateral) < maxLtvBps` (`3000` bps = 30%). On a `-40%` crash (`creditFrozen = true`), `SpillwayAgentController.settleAndRebalance()` repays debt from surplus first and unwinds the largest healthy B20 position via `deleverageAsset` to restore LTV below `2/3 * maxLtvBps` (20%)—and if the agent goes offline during a credit freeze, `liquidityDesk` can invoke oracle-bounded `deleverageAsset` directly to self-liquidate frozen debt.
 
 ### 3. Multi-Asset Quantitative Strategist + Hard-Clamped AI Advisor (`src/agent/strategist.ts`)
@@ -89,7 +89,7 @@ Before investing overflow, `SpillwayAgentController` reads all 10 live Base Main
 | `GET /api/health` | Runtime & network readiness | `200` JSON |
 | `GET /api/telemetry` | **Free `PUBLIC_SUMMARY`** (10-asset display board; strips atomic execution fields) | `200` JSON (`s-maxage=15`), `502` on RPC error |
 | `GET /api/treasury` | Live Base Sepolia `getHealth()`, multi-asset `getPortfolio()`, oracle/venue addresses & recent tx hashes | `200` JSON (`no-store`), `503` if unconfigured |
-| `GET /api/intel/:ticker` | **Paid `$0.10 USDC` x402 v2 `PAID_EXECUTION_INTEL_V3`** (`spillway.intel.v3`: market intel, all 10-asset evaluations & rejection reasons, execution params + 60s quote expiry, ticker-specific financial risk + `-10%..-50%` stress matrix, `ALLOCATE`/`WAIT`/`TRIM`/`BLOCK` machine gate signals + invalidation rules, and EIP-191 attestation with nonce/expiry/chain IDs) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (US blocked via `x-vercel-ip-country`), `502` (pre-settle outage) |
+| `GET /api/intel/:ticker` | **Paid `$0.10 USDC` x402 v2 `PAID_EXECUTION_INTEL_V3`** (`spillway.intel.v3`: market intel, all 10-asset evaluations & rejection reasons, execution params + 60s quote expiry, illustrative standardized stress matrix `-10%..-50%`, `ALLOCATE`/`WAIT`/`TRIM`/`BLOCK` machine gate signals + invalidation rules, and full-payload EIP-191 attestation with nonce/expiry/chain IDs) | `402` (`PAYMENT-REQUIRED`), `200` (`PAYMENT-RESPONSE`), `404`, `451` (Base Mainnet `8453` US block; Base Sepolia demo open), `502` (pre-settle outage) |
 | `GET /.well-known/agent.json` | A2A Agent Discovery Manifest | `200` JSON (`x402/v2`, `ERC-8021`, `supportedTickers`) |
 | `POST /api/demo/action` | Rate-limited Interactive Judge Console actions | `200`, `400`, `401` (optional token), `409` (no LTV headroom), `429` (`Retry-After`), `451` (US blocked) |
 
@@ -110,8 +110,8 @@ curl -i https://spillway-base.vercel.app/api/intel/SNDKc
 ### Option A — Multi-Asset Quantitative Strategist (Active Default)
 `SpillwayAgentController` (`src/agent/controller.ts`) + `src/agent/strategist.ts` runs deterministically using its own EOA (`AGENT_PRIVATE_KEY`), appends ERC-8021 attribution (`ox/erc8021`) to every transaction, rotates across registered B20 assets, and applies regime-based sizing without requiring external LLM API keys during judging.
 
-### Option B — Plugging In Any AI Agent Framework (Framework-Agnostic & Live-Tested)
-Because `SpillwayTreasury.sol` enforces reserve protection, Chainlink staleness, slippage ceilings, and LTV limits **at the EVM layer**, Spillway is completely framework-agnostic—compatible with **Coinbase AgentKit**, direct provider SDKs (`@google/genai`, `openai`, `@anthropic-ai/sdk`), **LangGraph**, **ElizaOS**, **CrewAI**, **Vercel AI SDK**, or any OpenAI-compatible `/v1` router (tested live with `npm run demo:ai`):
+### Option B — Plugging In an OpenAI-Compatible AI Advisor (Live-Tested)
+Because `SpillwayTreasury.sol` enforces reserve protection, Chainlink staleness, slippage ceilings, and LTV limits **at the EVM layer**, any OpenAI-compatible `/v1/chat/completions` endpoint plugs directly into `createEnvLlmAdvisor()` (tested live via `npm run demo:ai`; other agent frameworks can integrate via the same HTTP x402 and Solidity interfaces):
 
 ```bash
 STRATEGIST_LLM_BASE_URL=https://api.openai.com/v1 \
@@ -146,14 +146,14 @@ If an LLM proposes a paused/stale ticker or exceeds the regime allocation cap (e
 git clone https://github.com/Alvinagustus/spillway.git
 cd spillway
 npm install
-npm test          # hardhat compile + tsc --noEmit + 23 Red-to-Green tests + live Mainnet telemetry
+npm test          # hardhat compile + tsc --noEmit + 24 Red-to-Green tests + live Mainnet telemetry
 npm run demo      # Prints live Base Mainnet 10-asset B20 + Chainlink NAV snapshot
 npm run demo:ai   # Runs live 10-asset strategist (with optional OpenAI-compatible LLM overlay)
 npm run build     # Builds Vite production UI bundle into dist/
 npm run dev       # Starts local UI dev server
 ```
 
-### Automated Test Coverage (23/23 Passing Across 5 Suites)
+### Automated Test Coverage (24/24 Passing Across 5 Suites)
 | Test Suite | Verified Invariants |
 | :--- | :--- |
 | `test/SpillwayTreasury.test.ts` | Constructor bounds, `ReserveFloorProtected`, `ExcessiveVenueSlippage` (250 bps revert vs 15 bps pass + 2-arg `Memo`), `StaleOraclePrice` & `InvalidOracleRound` (Treasury & direct Venue), `PolicyRegistry` & `isPaused(0)`, LTV `< 30%` + `-40%` crash recovery + `liquidityDesk` emergency unwind, 8:1 split race (`OnlyOwner` + `OracleRoundNotUpdated` + `syncMultiplierAnchor`), multi-asset `SNDKc` (`8.0x`) + zero-debt secondary asset isolation, `MockUSDC.claimFaucet()` cooldown, `repaymentBps = 0` clamp |
@@ -178,7 +178,7 @@ spillway/
 │   ├── server/             # Runtime & wallet loader
 │   ├── ui/                 # React 19 + Vite UI
 │   └── x402/               # @x402/core + @x402/evm verification, settlement, EIP-191 attestation & client helper
-└── test/                   # 5 Red-to-Green test suites (23 passing checks)
+└── test/                   # 5 Red-to-Green test suites (24 passing checks)
 ```
 
 To deploy fresh multi-asset contracts to Base Sepolia (reads `.env.local` automatically and funds `AGENT_PRIVATE_KEY` gas):
@@ -201,7 +201,7 @@ npm run deploy:sepolia
 * **Self-Healing Public Testnet Demo Desk (`DEMO_ACTION_TOKEN`):** `DEMO_ACTION_TOKEN` is intentionally left unset during hackathon judging so judges can run 1-click Base Sepolia MockUSDC demo actions without a password, protected by per-IP sliding-window rate limits (`HTTP 429`), stricter crash-simulation cooldowns (`2` per `5m`), and strict per-action USDC bounds (`0.05–25` MockUSDC). To ensure an abandoned `-40%` crash never leaves the demo broken for the next judge, `oracleKeeper.ts` automatically restores crashed Sepolia mirrors back to live Base Mainnet NAV after `5 minutes`, a 1-click **Reset / Sync Live Oracle** button is available in the UI, and the demo payer wallet is seeded with `1,000,000 MockUSDC` plus automatic top-ups. Set `DEMO_ACTION_TOKEN` to lock the endpoint behind Bearer auth.
 * **Leverage, Deleveraging & Liquidity Risk:** Drawing working capital against B20 collateral introduces debt and forced deleveraging risk if collateral prices drop (`creditFrozen` triggers at `>= 30%` LTV). Unwinding positions depends on venue liquidity and unpaused B20 transfers.
 * **Key Management & Operational Risk:** Autonomous execution requires hot EOA keys in server environment variables; production deployments should use KMS/HSM signing, separate EOAs, and multisig ownership.
-* **Regulatory, Non-US & No-Endorsement Disclaimer:** Informational and educational software only; not financial, investment, legal, or tax advice. Coinbase Tokenized Stocks on Base are offered under Regulation S exclusively to eligible non-US persons and confer **zero shareholder voting rights** or direct equity rights in any underlying public company. US-originated execution requests are blocked (`HTTP 451`). Spillway is an independent open-source submission with no affiliation with or endorsement by Base, Coinbase, any tokenized-asset issuer, or any referenced public company.
+* **Regulatory, Non-US & No-Endorsement Disclaimer:** Informational and educational software only; not financial, investment, legal, or tax advice. Coinbase Tokenized Stocks on Base mainnet (`8453`) are offered under Regulation S exclusively to eligible non-US persons and confer **zero shareholder voting rights** or direct equity rights in any underlying public company. `enforceNonUsExecution()` blocks US execution (`HTTP 451`) on Base Mainnet (`8453`), while keeping the Base Sepolia (`84532`) mock-token demo open to all judges. Spillway is an independent open-source submission with no affiliation with or endorsement by Base, Coinbase, any tokenized-asset issuer, or any referenced public company.
 
 ---
 

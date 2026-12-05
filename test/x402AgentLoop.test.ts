@@ -221,29 +221,41 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.equal(await usdc.read.balanceOf([treasury.address]), parseUnits("25", 6));
   });
 
-  it("NEGATIVE COMPLIANCE: blocks US via x-vercel-ip-country (451) and ignores spoofable client headers", async () => {
-    const blocked = enforceNonUsExecution(
+  it("NEGATIVE COMPLIANCE: blocks US on Base Mainnet (8453 -> 451), allows testnet (84532) for US judges, and ignores spoofable headers", async () => {
+    const blockedMainnet = enforceNonUsExecution(
       new Request("https://spillway.local/api/intel/NVDAc", {
         headers: { "x-vercel-ip-country": "US" },
       }),
+      8453,
     );
-    assert.ok(blocked);
-    assert.equal(blocked.status, 451);
+    assert.ok(blockedMainnet);
+    assert.equal(blockedMainnet.status, 451);
+
+    // Base Sepolia testnet uses mock tokens -> MUST allow US judges
+    const allowedSepolia = enforceNonUsExecution(
+      new Request("https://spillway.local/api/intel/NVDAc", {
+        headers: { "x-vercel-ip-country": "US" },
+      }),
+      84532,
+    );
+    assert.equal(allowedSepolia, null);
 
     // Spoofable custom header MUST NOT override or trigger jurisdiction gate
     const ignoredSpoof = enforceNonUsExecution(
       new Request("https://spillway.local/api/intel/NVDAc", {
         headers: { "x-spillway-country": "US" },
       }),
+      8453,
     );
     assert.equal(ignoredSpoof, null);
 
-    const allowed = enforceNonUsExecution(
+    const allowedSg = enforceNonUsExecution(
       new Request("https://spillway.local/api/intel/NVDAc", {
         headers: { "x-vercel-ip-country": "SG" },
       }),
+      8453,
     );
-    assert.equal(allowed, null);
+    assert.equal(allowedSg, null);
   });
 
   it("POSITIVE: paid x402 intel returns signed EIP-191 attestation, stress matrix, ERC-8021 attribution, and invests overflow", async () => {
@@ -261,9 +273,11 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.equal(first.body.tier, "PAID_EXECUTION_INTEL_V3");
     assert.equal(first.body.schemaVersion, "spillway.intel.v3");
     assert.equal(first.body.ltvStressMatrix.length, 5);
+    assert.equal(first.body.financialRisk.riskProfileType, "ILLUSTRATIVE_STANDARD_BASELINE");
     assert.equal(first.body.financialRisk.maxLtvBps, 3000);
     assert.equal(first.body.financialRisk.freezeTriggerSharePriceUsd, "99.9463");
     assert.equal(first.body.decisionIntelligence.signalScope, "MACHINE_TREASURY_GATE_ONLY");
+    assert.equal(first.body.decisionIntelligence.confidenceBasis, "RULE_BASED_HEURISTIC");
     assert.equal(first.body.decisionIntelligence.recommendedAction, "ALLOCATE");
     assert.ok(first.body.decisionIntelligence.invalidationConditions.length >= 3);
     assert.ok(first.body.executionParams.quoteExpiresAt);
@@ -272,7 +286,7 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     assert.ok(first.body.attestation.nonce);
     assert.ok(first.body.attestation.expiresAt);
 
-    // Cryptographic EIP-191 attestation verification (positive + tamper negatives on NAV and minRawOut)
+    // Full-payload cryptographic EIP-191 attestation verification (positive + tamper negatives + expiry check)
     assert.equal(await verifyIntelAttestation(first.body), true);
     const tamperedNav = structuredClone(first.body);
     tamperedNav.telemetry.tokenNavUsd = "999.9999";
@@ -280,6 +294,12 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     const tamperedSlippage = structuredClone(first.body);
     tamperedSlippage.executionParams.minRawOut100Usdc50BpsSlippage = "1";
     assert.equal(await verifyIntelAttestation(tamperedSlippage), false);
+    const tamperedRanking = structuredClone(first.body);
+    tamperedRanking.crossAssetRanking.rotationAdvice = "tampered advice";
+    assert.equal(await verifyIntelAttestation(tamperedRanking), false);
+    // Expired attestation MUST fail verification
+    const pastExpiryMs = Date.parse(first.body.attestation.expiresAt) + 5_000;
+    assert.equal(await verifyIntelAttestation(first.body, undefined, pastExpiryMs), false);
 
     assert.equal(first.body.agentCycle.afterHealth.operatingReserve, "60");
     assert.equal(first.body.agentCycle.afterHealth.b20UiShares, "0");

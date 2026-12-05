@@ -132,6 +132,7 @@ export interface LtvStressScenario {
 }
 
 export interface IntelFinancialRisk {
+  riskProfileType: "ILLUSTRATIVE_STANDARD_BASELINE";
   referenceSharePriceUsd: string;
   baselineUiShares: string;
   baselineCollateralUsd: string;
@@ -152,6 +153,7 @@ export type DecisionAction = "ALLOCATE" | "WAIT" | "TRIM" | "BLOCK";
 
 export interface IntelDecisionIntelligence {
   signalScope: "MACHINE_TREASURY_GATE_ONLY";
+  confidenceBasis: "RULE_BASED_HEURISTIC";
   recommendedAction: DecisionAction;
   selectedTicker: string;
   alternativeTicker: string | null;
@@ -365,11 +367,12 @@ function buildCrossAssetRanking(
     } else if (c.navStatus === "STALE_HEARTBEAT") {
       status = "REJECTED";
       reason = `Chainlink NAV heartbeat expired (${c.navAgeSeconds}s > 86400s)`;
+    } else if (c.navStatus === "OFF_HOURS_HOLD") {
+      status = "ELIGIBLE";
+      reason = `Off-hours Chainlink hold (${c.navAgeSeconds}s); capped to 40% sizing (WAIT gate)`;
     } else if (i === 0) {
       status = "SELECTED";
       reason = `Highest composite score (${c.compositeScore}/100) with ${c.navStatus} Chainlink NAV`;
-    } else if (c.navStatus === "OFF_HOURS_HOLD") {
-      reason = `Off-hours Chainlink hold (${c.navAgeSeconds}s); capped to 40% sizing`;
     }
 
     return {
@@ -455,6 +458,7 @@ function buildFinancialRisk(telemetry: B20TelemetryRecord): IntelFinancialRisk {
   }
 
   return {
+    riskProfileType: "ILLUSTRATIVE_STANDARD_BASELINE",
     referenceSharePriceUsd: telemetry.impliedSharePriceUsd,
     baselineUiShares: baselineUiShares.toFixed(6),
     baselineCollateralUsd: baseCollateral.toFixed(2),
@@ -512,6 +516,7 @@ function buildDecisionIntelligence(
 
   return {
     signalScope: "MACHINE_TREASURY_GATE_ONLY",
+    confidenceBasis: "RULE_BASED_HEURISTIC",
     recommendedAction,
     selectedTicker:
       recommendedAction === "ALLOCATE"
@@ -531,51 +536,54 @@ function buildDecisionIntelligence(
   };
 }
 
-export function computeIntelAttestationHash(fields: {
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
+    .join(",")}}`;
+}
+
+export interface SignedIntelPayload {
   schemaVersion: string;
   dataSourceChainId: number;
   executionChainId: number;
   nonce: string;
-  ticker: string;
-  tokenNavUsd: string;
-  multiplierWad: string;
-  navUpdatedAt: string;
-  minRawOut100Usdc50BpsSlippage: string;
-  recommendedAction: DecisionAction;
-  recommendedAllocationBps: number;
   issuedAt: string;
   expiresAt: string;
-}): Hex {
-  const canonical = JSON.stringify([
-    fields.schemaVersion,
-    fields.dataSourceChainId,
-    fields.executionChainId,
-    fields.nonce,
-    fields.ticker,
-    fields.tokenNavUsd,
-    fields.multiplierWad,
-    fields.navUpdatedAt,
-    fields.minRawOut100Usdc50BpsSlippage,
-    fields.recommendedAction,
-    fields.recommendedAllocationBps,
-    fields.issuedAt,
-    fields.expiresAt,
-  ]);
-  return keccak256(stringToHex(canonical));
+  ticker: string;
+  telemetry: B20TelemetryRecord;
+  riskSummary: IntelRiskSummary;
+  executionParams: IntelExecutionParams;
+  crossAssetRanking: IntelCrossAssetRanking;
+  financialRisk: IntelFinancialRisk;
+  decisionIntelligence: IntelDecisionIntelligence;
+}
+
+export function computeIntelAttestationHash(payload: SignedIntelPayload): Hex {
+  return keccak256(stringToHex(canonicalJson(payload)));
 }
 
 export async function verifyIntelAttestation(
   intelBody: {
     ticker: string;
-    telemetry: { tokenNavUsd: string; multiplierWad: string; navUpdatedAt: string };
-    executionParams: {
-      recommendedAllocationBps: number;
-      minRawOut100Usdc50BpsSlippage: string;
-    };
-    decisionIntelligence: { recommendedAction: DecisionAction };
+    telemetry: B20TelemetryRecord;
+    riskSummary: IntelRiskSummary;
+    executionParams: IntelExecutionParams;
+    crossAssetRanking: IntelCrossAssetRanking;
+    financialRisk: IntelFinancialRisk;
+    decisionIntelligence: IntelDecisionIntelligence;
     attestation: IntelAttestation;
   },
   expectedSigner?: Address,
+  nowMs = Date.now(),
 ): Promise<boolean> {
   if (
     expectedSigner &&
@@ -583,20 +591,24 @@ export async function verifyIntelAttestation(
   ) {
     return false;
   }
+  const expiresMs = Date.parse(intelBody.attestation.expiresAt);
+  if (!Number.isFinite(expiresMs) || nowMs > expiresMs) {
+    return false;
+  }
   const expectedHash = computeIntelAttestationHash({
     schemaVersion: intelBody.attestation.schemaVersion,
     dataSourceChainId: intelBody.attestation.dataSourceChainId,
     executionChainId: intelBody.attestation.executionChainId,
     nonce: intelBody.attestation.nonce,
-    ticker: intelBody.ticker,
-    tokenNavUsd: intelBody.telemetry.tokenNavUsd,
-    multiplierWad: intelBody.telemetry.multiplierWad,
-    navUpdatedAt: intelBody.telemetry.navUpdatedAt,
-    minRawOut100Usdc50BpsSlippage: intelBody.executionParams.minRawOut100Usdc50BpsSlippage,
-    recommendedAction: intelBody.decisionIntelligence.recommendedAction,
-    recommendedAllocationBps: intelBody.executionParams.recommendedAllocationBps,
     issuedAt: intelBody.attestation.issuedAt,
     expiresAt: intelBody.attestation.expiresAt,
+    ticker: intelBody.ticker,
+    telemetry: intelBody.telemetry,
+    riskSummary: intelBody.riskSummary,
+    executionParams: intelBody.executionParams,
+    crossAssetRanking: intelBody.crossAssetRanking,
+    financialRisk: intelBody.financialRisk,
+    decisionIntelligence: intelBody.decisionIntelligence,
   });
   if (expectedHash !== intelBody.attestation.payloadHash) {
     return false;
@@ -773,15 +785,15 @@ export async function handlePaidIntelRequest(
       dataSourceChainId: DATA_SOURCE_CHAIN_ID,
       executionChainId: ctx.chainId,
       nonce,
-      ticker: asset.ticker,
-      tokenNavUsd: telemetry.tokenNavUsd,
-      multiplierWad: telemetry.multiplierWad,
-      navUpdatedAt: telemetry.navUpdatedAt,
-      minRawOut100Usdc50BpsSlippage: executionParams.minRawOut100Usdc50BpsSlippage,
-      recommendedAction: decisionIntelligence.recommendedAction,
-      recommendedAllocationBps: executionParams.recommendedAllocationBps,
       issuedAt,
       expiresAt,
+      ticker: asset.ticker,
+      telemetry,
+      riskSummary,
+      executionParams,
+      crossAssetRanking,
+      financialRisk,
+      decisionIntelligence,
     });
     const signature = await signerWallet.signMessage({
       account: signerAccount,

@@ -105,13 +105,13 @@ curl -i https://spillway-base.vercel.app/api/intel/SNDKc
 
 ---
 
-## Agent Modes: Quantitative Default vs. Any AI Agent Framework
+## Agent Modes: Quantitative Default & Optional OpenAI-Compatible Advisor
 
 ### Option A — Multi-Asset Quantitative Strategist (Active Default)
 `SpillwayAgentController` (`src/agent/controller.ts`) + `src/agent/strategist.ts` runs deterministically using its own EOA (`AGENT_PRIVATE_KEY`), appends ERC-8021 attribution (`ox/erc8021`) to every transaction, rotates across registered B20 assets, and applies regime-based sizing without requiring external LLM API keys during judging.
 
-### Option B — Plugging In an OpenAI-Compatible AI Advisor (Live-Tested)
-Because `SpillwayTreasury.sol` enforces reserve protection, Chainlink staleness, slippage ceilings, and LTV limits **at the EVM layer**, any OpenAI-compatible `/v1/chat/completions` endpoint plugs directly into `createEnvLlmAdvisor()` (tested live via `npm run demo:ai`; other agent frameworks can integrate via the same HTTP x402 and Solidity interfaces):
+### Option B — Optional OpenAI-Compatible AI Advisor (Live-Tested)
+Because `SpillwayTreasury.sol` enforces reserve protection, Chainlink staleness, slippage ceilings, and LTV limits **at the EVM layer**, any OpenAI-compatible `/v1/chat/completions` endpoint plugs directly into `createEnvLlmAdvisor()` (tested live via `npm run demo:ai`):
 
 ```bash
 STRATEGIST_LLM_BASE_URL=https://api.openai.com/v1 \
@@ -194,6 +194,7 @@ npm run deploy:sepolia
 
 ## Risks, Known Limitations & Disclaimers
 
+* **Paid Intel Scope & Public Data Trade-Off:** Raw Base Mainnet B20 precompile and Chainlink NAV data are public onchain and can be indexed independently by any developer. In this hackathon version, the `$0.10` MockUSDC x402 fee demonstrates zero-API-key settlement for pre-normalized B20 execution parameters (`decimals = 8`, split `uiMultiplier()`, pause/staleness checks), machine gates, and full-payload EIP-191 audit attestations; production Mainnet pricing would be micro-priced (`$0.001–$0.01`) and backed by live DEX pool-depth and historical volatility metrics.
 * **Experimental & Unaudited Smart Contracts:** All Solidity contracts in `contracts/` are experimental hackathon software and have **not** undergone a formal third-party security audit. Do not deploy with real mainnet funds without an independent audit.
 * **Testnet Execution Parity:** Native B20 precompiles, Chainlink equity NAV feeds, and Aerodrome/Uniswap v4 B20 liquidity pools exist only on Base Mainnet (`8453`). Base Sepolia (`84532`) execution uses `B20SpecToken.sol`, `PolicyRegistryMock.sol`, `ChainlinkNavFeedMock.sol` (seeded from live Base Mainnet NAV), `RfqLiquidityVenue.sol` (`IB20ExecutionVenue` with `15 bps` spread), and EOA-signed EIP-3009 `MockUSDC.sol`.
 * **Oracle, Sequencer & Market-Hours Risk:** On Base Mainnet, Chainlink Total-Return NAV feeds hold off-hours, on weekends/holidays, and during corporate-action transitions (`OFF_HOURS_HOLD` / `STALE_HEARTBEAT`). After `> 24 hours` without a Chainlink round (`maxOracleDelay = 86,400s`), `SpillwayTreasury.sol` intentionally freezes all B20 stock purchases, new credit draws, and collateral deleveraging onchain (`StaleOraclePrice`)—which is why the locked USDC `operatingReserve` floor must be funded first to cover weekend/holiday compute, RPC, and API expenses while equity rails are frozen. Meanwhile, `syncMultiplierAnchor` (`onlyOwner` + fresh oracle round) gates re-anchoring after multiplier changes, and the strategist fails closed on telemetry outages, scales down to `40%` (preserving the 60% buffer across consecutive cycles) during `OFF_HOURS_HOLD`, and halts on `STALE_HEARTBEAT`; overnight gap risk still exists on equity positions. Production Base Mainnet deployments should also check Chainlink's Base L2 Sequencer Uptime Feed (`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`) with a post-recovery grace period.

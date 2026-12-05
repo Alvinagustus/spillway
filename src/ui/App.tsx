@@ -1329,13 +1329,15 @@ export function App() {
               <h2 className="title-lg">What this does not show &amp; Limits</h2>
               <div className="grid-2" style={{ marginTop: 20 }}>
                 <div className="card-light">
-                  <h3 className="title-md">Testnet Scope</h3>
+                  <h3 className="title-md">Testnet Scope &amp; Reference x402 Revenue</h3>
                   <p className="caption" style={{ margin: 0 }}>
                     Execution runs on Base Sepolia mocks (<code>MockUSDC</code>,{" "}
                     <code>B20SpecToken</code>, <code>ChainlinkNavFeedMock</code>,{" "}
                     <code>RfqLiquidityVenue</code>). Smart contracts are experimental and unaudited,
-                    stress scenarios use an illustrative standardized $1,000 / $250 baseline, and
-                    market-cap is used as an explicit liquidity proxy.
+                    and the `$0.10` x402 intel endpoint is a reference revenue adapter for this
+                    hackathon—<code>SpillwayTreasury.sol</code> is revenue-agnostic and can route
+                    USDC from any agent earning source (trading PnL, arbitrage, or paid services)
+                    through the same reserve-first and B20 overflow rail.
                   </p>
                 </div>
                 <div className="card-light">

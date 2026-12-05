@@ -370,6 +370,21 @@ describe("Vercel API Routes & Demo Actions — No BigInt Crash, Tier Separation 
     assert.equal(restore.status, 200);
     assert.equal((await restore.json()).health.referencePriceUsdc, "120");
 
+    // Live server-side LLM clamp proof: unregistered hallucinated ticker MUST be clamped to healthy NVDAc
+    const llmClampRes = await executeDemoAction(
+      new Request("https://app.vercel.app/api/demo/action", {
+        method: "POST",
+        body: JSON.stringify({ action: "simulate_llm_clamp" }),
+      }),
+      runtime,
+      deps,
+    );
+    assert.equal(llmClampRes.status, 200);
+    const llmClampBody = await llmClampRes.json();
+    assert.equal(llmClampBody.decision.mode, "llm-clamped-v2");
+    assert.equal(llmClampBody.decision.llmClamped, true);
+    assert.equal(llmClampBody.decision.selectedTicker, "NVDAc");
+
     // Gasless testnet MockUSDC faucet: invalid address -> 400, valid address -> 200 (10 USDC minted)
     const badFaucet = await executeDemoAction(
       new Request("https://app.vercel.app/api/demo/action", {

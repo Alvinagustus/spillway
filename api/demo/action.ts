@@ -1,7 +1,11 @@
 import { metric } from "@vercel/functions";
 import { formatUnits, isAddress, parseAbi, parseUnits, zeroAddress, type Address } from "viem";
 import { serializeHealth } from "../../src/agent/controller.js";
-import { fetchTickerTelemetry } from "../../src/b20/telemetry.js";
+import {
+  decideOverflowStrategy,
+  serializeStrategyDecision,
+} from "../../src/agent/strategist.js";
+import { fetchAllB20Telemetry, fetchTickerTelemetry } from "../../src/b20/telemetry.js";
 import { enforceNonUsExecution, NON_US_DISCLOSURE } from "../../src/compliance/gate.js";
 import { maybeAutoHealSepoliaOracles } from "../../src/server/oracleKeeper.js";
 import { loadSpillwayRuntime, type SpillwayRuntime } from "../../src/server/runtime.js";
@@ -13,6 +17,7 @@ type DemoActionType =
   | "spend_operating_cost"
   | "draw_working_capital"
   | "simulate_illegal_reserve_spend"
+  | "simulate_llm_clamp"
   | "crash_collateral_price"
   | "restore_collateral_price"
   | "reset_demo_state"
@@ -411,6 +416,37 @@ export async function executeDemoAction(
       action,
       txHash: lastTxHash,
       health: serializeHealth(await runtime.agent.readHealth()),
+      complianceNotice: NON_US_DISCLOSURE,
+    });
+  }
+
+  if (action === "simulate_llm_clamp") {
+    const [health, portfolio, universe] = await Promise.all([
+      runtime.agent.readHealth(),
+      runtime.agent.readPortfolio(),
+      runtime.intelContext.fetchUniverse
+        ? runtime.intelContext.fetchUniverse()
+        : fetchAllB20Telemetry(),
+    ]);
+    const proposal = {
+      selectedTicker: "UNREGISTERED_MEME",
+      allocationBps: 10_000,
+      thesis: "Attempt 100% allocation into an unregistered ticker outside PolicyRegistry",
+    };
+    const simulatedSurplus =
+      health.investableSurplusRaw > 0n ? health.investableSurplusRaw : parseUnits("100", 6);
+    const decision = await decideOverflowStrategy({
+      universe,
+      registeredAssets: portfolio,
+      investableSurplusRaw: simulatedSurplus,
+      currentLtvBps: health.currentLtvBps,
+      creditFrozen: health.creditFrozen,
+      llmAdvisor: async () => proposal,
+    });
+    return Response.json({
+      action,
+      proposal,
+      decision: serializeStrategyDecision(decision),
       complianceNotice: NON_US_DISCLOSURE,
     });
   }

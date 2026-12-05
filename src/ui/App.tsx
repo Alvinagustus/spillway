@@ -15,6 +15,24 @@ interface JudgeCheckResult {
   detail: string;
 }
 
+interface AgentDecisionView {
+  mode: string;
+  regime: string;
+  selectedTicker: string | null;
+  allocationBps: number;
+  plannedSpendUsdc: string;
+  retainedBufferUsdc: string;
+  rationale: string;
+  llmClamped: boolean;
+  proposal?: { selectedTicker: string; allocationBps: number; thesis: string };
+  rankings?: Array<{
+    ticker: string;
+    compositeScore: number;
+    navStatus: string;
+    impliedSharePriceUsd: string;
+  }>;
+}
+
 const GITHUB_URL =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_URL ||
   "https://github.com/Alvinagustus/spillway";
@@ -122,6 +140,7 @@ export function App() {
     errorName: string;
     rawMessage: string;
   } | null>(null);
+  const [lastAgentDecision, setLastAgentDecision] = useState<AgentDecisionView | null>(null);
   const [faucetAddr, setFaucetAddr] = useState("");
   const [lastFaucetClaim, setLastFaucetClaim] = useState<{
     recipient: string;
@@ -207,10 +226,19 @@ export function App() {
         if (action === "buy_intel_x402" && data.result) {
           const { agentCycle: cycle, ...buyerIntel } = data.result;
           setLastIntelJson(JSON.stringify(buyerIntel, null, 2));
+          if (cycle?.strategyDecision) {
+            setLastAgentDecision(cycle.strategyDecision);
+          }
           pushTalk(
             200,
             `POST /api/demo/action (buy_intel_x402 · ${data.result.ticker}) -> $0.10 EIP-3009 settled (${cycle?.actions?.length ?? 0} treasury tx)`,
             data.result.settlement?.transaction,
+          );
+        } else if (action === "simulate_llm_clamp" && data.decision) {
+          setLastAgentDecision({ ...data.decision, proposal: data.proposal });
+          pushTalk(
+            200,
+            `POST /api/demo/action (simulate_llm_clamp) -> rejected ${data.proposal?.selectedTicker}, clamped to ${data.decision.selectedTicker ?? "HOLD"} (llmClamped=${data.decision.llmClamped})`,
           );
         } else if (action === "simulate_illegal_reserve_spend" && data.proof) {
           setLastNegativeProof(data.proof);
@@ -860,6 +888,90 @@ export function App() {
                     )}
                   </div>
 
+                  {/* Live Agent Decision Trace (populated on x402 buy or LLM clamp simulation) */}
+                  {lastAgentDecision && (
+                    <div className="card-light">
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          marginBottom: 14,
+                        }}
+                      >
+                        <h2 className="title-md" style={{ margin: 0 }}>
+                          Live Agent Decision Trace
+                        </h2>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <span className="badge-pill mono">{lastAgentDecision.mode}</span>
+                          <span className="badge-pill mono">{lastAgentDecision.regime}</span>
+                          {lastAgentDecision.llmClamped && (
+                            <span className="badge-pill mono down">llmClamped: true</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {lastAgentDecision.proposal && (
+                        <div className="card-soft-inner" style={{ marginBottom: 12 }}>
+                          <div className="caption down" style={{ fontWeight: 600 }}>
+                            Unbounded LLM Proposal (Intercepted)
+                          </div>
+                          <div className="mono" style={{ fontSize: 12.5, marginTop: 4 }}>
+                            ticker={lastAgentDecision.proposal.selectedTicker} · sizing=
+                            {lastAgentDecision.proposal.allocationBps / 100}% — &ldquo;
+                            {lastAgentDecision.proposal.thesis}&rdquo;
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid-3" style={{ gap: 12, marginBottom: 12 }}>
+                        <div className="card-soft-inner">
+                          <div className="caption">Selected Asset</div>
+                          <div className="num" style={{ fontSize: 16, marginTop: 2 }}>
+                            {lastAgentDecision.selectedTicker ?? "HOLD USDC"}
+                          </div>
+                        </div>
+                        <div className="card-soft-inner">
+                          <div className="caption">Clamped Allocation</div>
+                          <div className="num" style={{ fontSize: 16, marginTop: 2 }}>
+                            {lastAgentDecision.allocationBps / 100}% (${lastAgentDecision.plannedSpendUsdc})
+                          </div>
+                        </div>
+                        <div className="card-soft-inner">
+                          <div className="caption">Retained Buffer</div>
+                          <div className="num" style={{ fontSize: 16, marginTop: 2 }}>
+                            ${lastAgentDecision.retainedBufferUsdc}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="caption" style={{ color: "var(--ink)" }}>
+                        <strong>Rationale:</strong> {lastAgentDecision.rationale}
+                      </div>
+
+                      {lastAgentDecision.rankings && lastAgentDecision.rankings.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            paddingTop: 12,
+                            borderTop: "1px solid var(--hairline-soft)",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: 8,
+                          }}
+                        >
+                          {lastAgentDecision.rankings.slice(0, 5).map((r) => (
+                            <span key={r.ticker} className="badge-pill mono">
+                              {r.ticker} · {r.compositeScore}/100 ({r.navStatus})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Antibody-style "This tab talked to" Live Audit Log */}
                   <div className="card-light">
                     <div
@@ -1003,6 +1115,18 @@ export function App() {
                         {busyAction === "simulate_illegal_reserve_spend"
                           ? "Simulating Revert…"
                           : "Negative Proof: Illegal Reserve Spend"}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary-light"
+                        style={{ width: "100%" }}
+                        disabled={busyAction !== null}
+                        onClick={() => handleRunAction("simulate_llm_clamp")}
+                      >
+                        {busyAction === "simulate_llm_clamp"
+                          ? "Testing Clamp Guard…"
+                          : "Test LLM Clamp Guard (Hallucination Proof)"}
                       </button>
                     </div>
 

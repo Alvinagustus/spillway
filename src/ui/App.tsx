@@ -350,12 +350,13 @@ export function App() {
       } else if (id === "agentcard") {
         const res = await fetch("/.well-known/agent.json");
         const j = await res.json();
-        const ok = res.ok && j.protocol === "x402/v2";
+        const code = typeof j.builderCode === "string" ? j.builderCode : "";
+        const ok = res.ok && j.protocol === "x402/v2" && code.length > 0;
         setChecks((p) => ({
           ...p,
           [id]: {
             status: ok ? "pass" : "fail",
-            detail: `${ok ? "PASS" : "FAIL"} · protocol=${j.protocol} · builderCode=${j.attribution?.builderCode ?? "bc_p16u0hwo"}`,
+            detail: `${ok ? "PASS" : "FAIL"} · protocol=${j.protocol} · builderCode=${code || "missing"}`,
           },
         }));
       } else if (id === "health") {

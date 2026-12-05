@@ -450,7 +450,7 @@ export function App() {
 
       {/* ==================== TAB 1: OVERVIEW ==================== */}
       {activeTab === "overview" && (
-        <div>
+        <div className="tab-panel">
           <section className="band-dark">
             <div className="wrap hero-split">
               <div>
@@ -509,11 +509,12 @@ export function App() {
                       </a>
                     </div>
                     <span className={`num ${health?.creditFrozen ? "down" : "up"}`} style={{ fontSize: 13 }}>
+                      <span className={`live-dot ${health?.creditFrozen ? "down-dot" : ""}`} />
                       {health?.creditFrozen
-                        ? "● CREDIT FROZEN"
+                        ? "CREDIT FROZEN"
                         : floorPct >= 100
-                          ? "● OVERFLOW OPEN"
-                          : "● FILLING FLOOR"}
+                          ? "OVERFLOW OPEN"
+                          : "FILLING FLOOR"}
                     </span>
                   </div>
 
@@ -567,6 +568,36 @@ export function App() {
                   <span className="num up">MACHINE GATE · FULL-PAYLOAD EIP-191</span>
                 </div>
               </div>
+            </div>
+
+            {/* Live Base Mainnet B20 Marquee Ticker Tape */}
+            <div className="ticker-bar" aria-label="Live Base Mainnet B20 prices">
+              {assets.length > 0 ? (
+                <div className="ticker-track">
+                  {[0, 1].map((dup) => (
+                    <div key={dup} className="ticker-group" aria-hidden={dup === 1}>
+                      <span style={{ color: "var(--on-dark-soft)", fontWeight: 600 }}>
+                        BASE B20 LIVE
+                      </span>
+                      {assets.map((a) => (
+                        <span key={`${dup}-${a.ticker}`} className="ticker-item">
+                          <strong>{a.ticker}</strong>
+                          <span>${a.impliedSharePriceUsd}</span>
+                          {a.corporateActionDetected && (
+                            <span className="ticker-split">
+                              {Number(a.multiplierFormatted).toFixed(2)}x
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ticker-group" style={{ paddingLeft: 24, color: "var(--on-dark-soft)" }}>
+                  Loading 10 live Base Mainnet B20 feeds…
+                </div>
+              )}
             </div>
           </section>
 
@@ -720,7 +751,7 @@ export function App() {
 
       {/* ==================== TAB 2: TRY IT (NO ACCOUNT) ==================== */}
       {activeTab === "try" && (
-        <div>
+        <div className="tab-panel">
           <section className="band-white" style={{ padding: "56px 0 36px" }}>
             <div className="wrap">
               <div className="caption" style={{ marginBottom: 10 }}>
@@ -764,11 +795,12 @@ export function App() {
                         SpillwayTreasury Waterfall
                       </h2>
                       <span className={`num ${health?.creditFrozen ? "down" : "up"}`} style={{ fontSize: 13 }}>
+                        <span className={`live-dot ${health?.creditFrozen ? "down-dot" : ""}`} />
                         {health?.creditFrozen
-                          ? `● CREDIT FROZEN · LTV ${ltvPct}%`
+                          ? `CREDIT FROZEN · LTV ${ltvPct}%`
                           : floorPct >= 100
-                            ? `● OVERFLOW OPEN · LTV ${ltvPct}%`
-                            : `● FILLING RESERVE FLOOR (${floorPct}%)`}
+                            ? `OVERFLOW OPEN · LTV ${ltvPct}%`
+                            : `FILLING RESERVE FLOOR (${floorPct}%)`}
                       </span>
                     </div>
 
@@ -1060,7 +1092,7 @@ export function App() {
 
       {/* ==================== TAB 3: FOR JUDGES ==================== */}
       {activeTab === "judges" && (
-        <div>
+        <div className="tab-panel">
           <section className="band-white" style={{ padding: "56px 0 40px" }}>
             <div className="wrap">
               <div className="caption" style={{ marginBottom: 10 }}>
@@ -1200,7 +1232,7 @@ export function App() {
 
       {/* ==================== TAB 4: BRING YOUR AGENT ==================== */}
       {activeTab === "agents" && (
-        <div>
+        <div className="tab-panel">
           <section className="band-white" style={{ padding: "56px 0 40px" }}>
             <div className="wrap">
               <div className="caption" style={{ marginBottom: 10 }}>
@@ -1304,7 +1336,7 @@ npm run demo:ai
 
       {/* ==================== TAB 5: HOW MAINNET WORKS ==================== */}
       {activeTab === "mainnet" && (
-        <div>
+        <div className="tab-panel">
           <section className="band-white" style={{ padding: "56px 0 40px" }}>
             <div className="wrap">
               <div className="caption" style={{ marginBottom: 10 }}>

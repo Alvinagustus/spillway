@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "compile": "hardhat compile",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "hardhat compile && tsc --noEmit",
     "test:contracts": "hardhat test",
     "test:telemetry": "tsx --test test/b20Telemetry.test.ts",
     "deploy:sepolia": "tsx scripts/deploy-sepolia.ts",

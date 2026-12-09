@@ -240,10 +240,18 @@ describe("x402 EIP-3009 + Autonomous Agent Loop (Red-to-Green E2E)", () => {
     );
     assert.equal(allowedSepolia, null);
 
-    // Spoofable custom header MUST NOT override or trigger jurisdiction gate
+    // Missing verified edge header on Base Mainnet MUST fail closed (451)
+    const missingHeaderMainnet = enforceNonUsExecution(
+      new Request("https://spillway.local/api/intel/NVDAc"),
+      8453,
+    );
+    assert.ok(missingHeaderMainnet);
+    assert.equal(missingHeaderMainnet.status, 451);
+
+    // Spoofable custom header MUST NOT override verified edge jurisdiction header
     const ignoredSpoof = enforceNonUsExecution(
       new Request("https://spillway.local/api/intel/NVDAc", {
-        headers: { "x-spillway-country": "US" },
+        headers: { "x-vercel-ip-country": "SG", "x-spillway-country": "US" },
       }),
       8453,
     );
